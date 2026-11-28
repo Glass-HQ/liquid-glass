@@ -23,7 +23,9 @@ import type { Capture, CaptureHost } from "../capture";
 import { parseColor, resolveColor } from "../core/color";
 import {
   adaptMaterial,
-  meaningfulChange,
+  combineLevels,
+  hear,
+  settle,
   type AdaptState,
   initialAdapt,
   isSmall,
@@ -247,8 +249,13 @@ interface SurfaceRecord {
   adapt: AdaptState;
   /** The tone last written to `data-lg-tone`. */
   tone: Appearance;
-  /** The adapting glass this surface sits on, whose tone and flip it follows (this frame). */
+  /**
+   * The adapting glass whose tone and flip this surface follows (this frame): the glass it sits
+   * on, or the largest glass of the group it adapts with.
+   */
   adaptParent: SurfaceRecord | null;
+  /** Whether its labels are fading to a new tone (`data-lg-fading` is set). */
+  fading: boolean;
   readonly toneListeners: Set<(tone: Appearance) => void>;
   readonly layers: Map<string, readonly Shape[]>;
   shapes: readonly Shape[] | null;
@@ -284,6 +291,14 @@ interface SurfaceRecord {
   rank: number;
   handle: GlassSurfaceHandle;
 }
+
+/**
+ * Glass this close (CSS px) to other glass of the same material adapts with it as one group: a
+ * bar and the buttons beside it take one tone and one dimming from what is behind all of them,
+ * as controls in one place on a screen should. Alone, each would follow its own small patch of
+ * the content and the row would break up into light and dark pieces.
+ */
+const ADAPT_GROUP_GAP = 24;
 
 /** Keep drawing this long after the page last scrolled, so a fling's last frames aren't missed. */
 const coastMs = 120;
@@ -359,6 +374,60 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
   };
 
   const surfaces = new Map<HTMLElement, SurfaceRecord>();
+  /** Each grouped surface's group, its largest glass first (see `ADAPT_GROUP_GAP`). */
+  let adaptGroups = new Map<SurfaceRecord, SurfaceRecord[]>();
+
+  /**
+   * Group adaptive glass that sits close to glass of the same material and appearance. Glass on
+   * other glass follows that glass instead, so it is left out.
+   */
+  const groupAdaptiveSurfaces = (parentOf: (record: SurfaceRecord) => SurfaceRecord | null) => {
+    const candidates: SurfaceRecord[] = [];
+    for (const record of surfaces.values()) {
+      const { body, floating, edge } = record.options;
+      if (!record.visible || !body || floating || edge || !adaptsOf(record) || parentOf(record))
+        continue;
+      if (record.screen.width <= 0 || record.screen.height <= 0) continue;
+      candidates.push(record);
+    }
+    const groupOf = new Map<SurfaceRecord, SurfaceRecord[]>();
+    const near = (a: Rect, b: Rect) =>
+      Math.max(a.x - (b.x + b.width), b.x - (a.x + a.width)) <= ADAPT_GROUP_GAP &&
+      Math.max(a.y - (b.y + b.height), b.y - (a.y + a.height)) <= ADAPT_GROUP_GAP;
+    const sameLook = (a: SurfaceRecord, b: SurfaceRecord) =>
+      (a.options.material ?? material) === (b.options.material ?? material) &&
+      lookOf(a) === lookOf(b);
+    for (let i = 0; i < candidates.length; i += 1) {
+      const a = candidates[i]!;
+      for (let j = i + 1; j < candidates.length; j += 1) {
+        const b = candidates[j]!;
+        if (!sameLook(a, b) || !near(a.screen, b.screen)) continue;
+        const ga = groupOf.get(a);
+        const gb = groupOf.get(b);
+        if (ga && gb) {
+          if (ga === gb) continue;
+          for (const member of gb) {
+            ga.push(member);
+            groupOf.set(member, ga);
+          }
+        } else if (ga) {
+          ga.push(b);
+          groupOf.set(b, ga);
+        } else if (gb) {
+          gb.push(a);
+          groupOf.set(a, gb);
+        } else {
+          const group = [a, b];
+          groupOf.set(a, group);
+          groupOf.set(b, group);
+        }
+      }
+    }
+    const area = (record: SurfaceRecord) => record.screen.width * record.screen.height;
+    for (const group of new Set(groupOf.values()))
+      group.sort((a, b) => area(b) - area(a) || a.id - b.id);
+    adaptGroups = groupOf;
+  };
   const animations = new Set<(now: number, dt: number) => boolean>();
   const samplers = new Set<() => void>();
   let nextId = 1;
@@ -428,15 +497,42 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     unsubscribePresented = client.onPresented(onPresented);
     unsubscribeBackdrop = client.onBackdrop((readings) => {
       let changed = false;
+      const heard = new Set<SurfaceRecord>();
       for (const reading of readings) {
         const record = recordsById.get(reading.id);
         if (!record) continue;
-        const target = readingLevels(reading);
-        // Readings wobble as content moves under the glass; a change nobody could see would
-        // still redraw the whole surface and its shadow every frame.
-        if (!meaningfulChange(record.adapt.target, target)) continue;
-        record.adapt = { ...record.adapt, target };
-        changed = true;
+        record.adapt = hear(record.adapt, adaptInputOf(record), readingLevels(reading));
+        heard.add(record);
+      }
+      // A group acts on what all of it hears, weighted by area. Readings wobble as content moves
+      // under the glass; a change nobody could see would still redraw the whole surface and its
+      // shadow every frame, so `settle` drops it.
+      const settled = new Set<SurfaceRecord>();
+      for (const record of heard) {
+        const members = adaptGroups.get(record) ?? [record];
+        const levels =
+          members.length === 1
+            ? record.adapt.heard
+            : combineLevels(
+                members.flatMap((member) =>
+                  member.adapt.heard
+                    ? [
+                        {
+                          levels: member.adapt.heard,
+                          weight: member.screen.width * member.screen.height,
+                        },
+                      ]
+                    : [],
+                ),
+              );
+        if (!levels) continue;
+        for (const member of members) {
+          if (settled.has(member)) continue;
+          settled.add(member);
+          const next = settle(member.adapt, adaptInputOf(member), levels);
+          member.adapt = next.state;
+          if (next.changed) changed = true;
+        }
       }
       if (changed) scene.requestFrame();
     });
@@ -660,13 +756,13 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     const tint = record.options.tint ? resolveColor(record.options.tint, record.element) : null;
     const { floating, overhang, lensHeight, edge, shadowLift } = record.options;
     const adapts = adaptsOf(record);
-    const { mix, shown, tone } = record.adapt;
+    const { mix, shown, tone, labels } = record.adapt;
     const levels = adapts ? shown : null;
     const flipping = adapts && adaptInputOf(record.adaptParent ?? record).flips;
     const levelsKey = levels
       ? `${levels.luma.toFixed(3)},${levels.contrast.toFixed(3)},${levels.bright.toFixed(3)},${levels.detail.toFixed(3)}`
       : "";
-    const key = `${kind}|${String(tintAmount)}|${look}|${width}|${height}|${tint?.join(",") ?? ""}|${floating}|${flipping ? mix.toFixed(3) : ""}|${levelsKey}|${tone}|${edge ? `${edge.side}${edge.replace ? "!" : ""}` : ""}|${shadowLift.toFixed(3)}`;
+    const key = `${kind}|${String(tintAmount)}|${look}|${width}|${height}|${tint?.join(",") ?? ""}|${floating}|${flipping ? mix.toFixed(3) : ""}|${levelsKey}|${tone}|${adapts ? labels.toFixed(3) : ""}|${edge ? `${edge.side}${edge.replace ? "!" : ""}` : ""}|${shadowLift.toFixed(3)}`;
     if (!record.material || key !== record.materialKey) {
       const resolve = (appearance: Appearance) =>
         resolveMaterial({
@@ -682,7 +778,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
         });
       // A small regular surface shows the glass its backdrop calls for, cross-fading on a flip.
       const base = flipping ? mixMaterials(resolve("light"), resolve("dark"), mix) : resolve(look);
-      record.material = adaptMaterial(base, levels, tone);
+      record.material = adaptMaterial(base, levels, tone, adapts ? labels : undefined);
       record.materialKey = key;
       // The bleed is sized for the deepest shadow the surface can adapt to, so it doesn't change
       // (and resize the canvas) as the shadow follows the backdrop.
@@ -802,14 +898,21 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
 
     // Adapting to the backdrop: ease readings in, resolve tones, run flips. Glass inside glass
     // (a button on a toolbar) takes the tone and flip of the glass it sits on, as symbols on
-    // glass follow their glass; it keeps its own readings for dimming, shadow and frost.
+    // glass follow their glass; it keeps its own readings for dimming, shadow and frost. Glass
+    // grouped with its neighbours takes the tone and flip of the group's largest glass, and the
+    // group's readings (see `onBackdrop`).
+    const parentOf = (record: SurfaceRecord): SurfaceRecord | null => {
+      const parentElement = record.element.parentElement?.closest("[data-lg-surface]");
+      const parent = parentElement instanceof HTMLElement ? surfaces.get(parentElement) : undefined;
+      return parent?.visible && adaptsOf(parent) ? parent : null;
+    };
+    groupAdaptiveSurfaces(parentOf);
     const adapted = new Set<SurfaceRecord>();
     const adapt = (record: SurfaceRecord) => {
       if (adapted.has(record)) return;
       adapted.add(record);
-      const parentElement = record.element.parentElement?.closest("[data-lg-surface]");
-      const parent = parentElement instanceof HTMLElement ? surfaces.get(parentElement) : undefined;
-      record.adaptParent = parent?.visible && adaptsOf(parent) ? parent : null;
+      const leader = adaptGroups.get(record)?.[0];
+      record.adaptParent = parentOf(record) ?? (leader && leader !== record ? leader : null);
       if (record.adaptParent) adapt(record.adaptParent);
       const input = adaptInputOf(record);
       if (!adaptsOf(record)) {
@@ -819,11 +922,31 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
         const next = stepAdapt(record.adapt, input, dt, motionQuery.matches);
         const host = record.adaptParent;
         record.adapt = host
-          ? { ...next.state, tone: host.adapt.tone, mix: host.adapt.mix }
+          ? {
+              ...next.state,
+              tone: host.adapt.tone,
+              mix: host.adapt.mix,
+              labels: host.adapt.labels,
+              pending: host.adapt.pending,
+              pendingFor: host.adapt.pendingFor,
+            }
           : next.state;
         if (next.moving) moving = true;
       }
       const tone = adaptsOf(record) ? record.adapt.tone : input.appearance;
+      // While the labels fade to a new tone, their color transitions with them (see styles.ts).
+      const fading = adaptsOf(record) && record.adapt.labels !== (tone === "dark" ? 1 : 0);
+      if (fading !== record.fading) {
+        record.fading = fading;
+        writes.push(() => {
+          if (fading) record.element.setAttribute("data-lg-fading", "");
+          else {
+            record.element.removeAttribute("data-lg-fading");
+            // The capture may hold the labels mid-fade.
+            capture?.invalidate(record.element);
+          }
+        });
+      }
       if (tone !== record.tone) {
         record.tone = tone;
         writes.push(() => {
@@ -1135,9 +1258,14 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       },
       lightAngle: RESTING_ANGLE,
       lifted: surfaceOptions.liftable ?? false,
-      adapt: { ...initialAdapt(surfaceOptions.appearance ?? appearance()), tone: startTone },
+      adapt: {
+        ...initialAdapt(surfaceOptions.appearance ?? appearance()),
+        tone: startTone,
+        labels: startTone === "dark" ? 1 : 0,
+      },
       tone: startTone,
       adaptParent: null,
+      fading: false,
       toneListeners: new Set(),
       layers: new Map(),
       shapes: null,

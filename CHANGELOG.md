@@ -21,6 +21,9 @@ Chrome, Safari, Firefox and Electron, and moves at the display's rate, up to 120
   default.
 - `tintAmount` on the scene: regular glass from clear to tinted.
 - Glass adapts to what is behind it, so labels on it stay readable (`adaptive`, `useGlassTone`).
+  It changes calmly: only when the change would show, after the content has called for it for a
+  moment, and with a half-second fade of the glass, its dimming and its labels, never a cut.
+  Glass sitting close together (a bar and the buttons beside it) adapts as one group.
 - `GlassProgressiveBlur`: content softens as it scrolls under a bar, blurred most at one edge and
   not at all a little way in. The renderer draws it, like glass, so it costs what a glass surface
   of its size costs. With `replace` it works over see-through content too (a pane over a
