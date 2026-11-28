@@ -1,4 +1,4 @@
-import { TONE_FADE_S } from "../core/adapt";
+import { TONE_FADE_S } from "../core/tone";
 
 /**
  * The library's only CSS, injected once per document, first in <head>.

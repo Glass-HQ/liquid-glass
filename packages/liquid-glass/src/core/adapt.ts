@@ -1,4 +1,5 @@
 import type { Appearance, BackdropReading, Material, MaterialKind } from "../protocol";
+import { TONE_FADE_S } from "./tone";
 
 /**
  * How glass adapts to what is behind it, so what sits on it stays readable. The worker measures
@@ -85,11 +86,7 @@ export const SHADOW_OVER_LIGHT = 0.5;
  */
 const SETTLE_S = 0.29;
 const CLEAR_SETTLE_S = 0.55;
-/**
- * Seconds a change of tone takes: the glass's cross-fade, its labels' color and clear glass's
- * dimming layer all move together, eased in and out, never as a cut.
- */
-export const TONE_FADE_S = 0.5;
+export { TONE_FADE_S } from "./tone";
 /** How long content must call for a new tone before the glass and its labels take it, seconds. */
 export const TONE_HOLD_S = 0.35;
 /**
