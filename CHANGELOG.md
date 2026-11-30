@@ -41,16 +41,6 @@ Chrome, Safari, Firefox and Electron, and moves at the display's rate, up to 120
 - Readings of what is behind glass are spaced out, so glass that redraws every frame doesn't
   wait on the GPU every frame.
 
-### Fixes
-
-- Glass keeps up with scrolling: each frame is drawn for where the page will be when it shows
-  (about a frame and a half ahead, from the scroll's velocity), so content seen through the glass
-  no longer trails the page around it. Measured in Chrome at 3,000 px/s: 49 px behind before, 11
-  after.
-- No more main-thread stalls of 30–100 ms when images scroll under glass: images are decoded from
-  their bytes off the main thread, and a cross-origin image's readability is read from its CORS
-  mode instead of drawing it.
-
 ### Breaking changes
 
 - `GlassTabBar` takes iOS 26's measures and owns them: a 58 px bar of regular glass, 28 px icons
