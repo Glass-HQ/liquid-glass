@@ -103,7 +103,7 @@ are custom properties:
 | `--lg-toolbar-padding`, `--lg-toolbar-gap`, `--lg-toolbar-item-size`, `--lg-toolbar-space` | 3px, 4px, 22px, 8px                          |
 | `--lg-segmented-padding`, `--lg-segmented-radius`                                          | 3px, 999px                                   |
 | `--lg-segment-height`, `--lg-segment-padding`, `--lg-segment-gap`                          | 26px, 10px, 6px                              |
-| `--lg-tab-width`, `--lg-tab-icon-size`                                                     | 100px, 26px                                  |
+| `--lg-tab-width`, `--lg-tab-icon-size`, `--lg-tab-selected-color`                          | 104px, 28px, inherit                         |
 | `--lg-menu-width`, `--lg-menu-padding`, `--lg-menu-row`                                    | 128px, 4px, 28px                             |
 | `--lg-switch-width`, `--lg-switch-height`                                                  | 54px, 24px                                   |
 | `--lg-switch-on`, `--lg-switch-off`                                                        | #8e8e93, rgb(120 120 128 / .32)              |

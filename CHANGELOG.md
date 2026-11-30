@@ -43,6 +43,11 @@ Chrome, Safari, Firefox and Electron, and moves at the display's rate, up to 120
 
 ### Breaking changes
 
+- `GlassTabBar` takes iOS 26's measures and owns them: a 58 px bar of regular glass, 28 px icons
+  and 10 px labels that app styles can't override (tune them with `--lg-tab-width`,
+  `--lg-tab-icon-size` and `--lg-tab-selected-color`). Tabs ask for 104 px each and shrink evenly
+  to fit, so any number of tabs fits a phone; there is no 100 px minimum anymore.
+
 - React components come from `@glass-sdk/liquid-glass/react`; the root entry is the scene for
   plain JavaScript (`createGlassScene`). The `/core`, `/dom`, `/gpu` and `/styles.css` entry
   points are gone, and there is no stylesheet to import: the library injects its own.

@@ -21,6 +21,11 @@ import { TONE_FADE_S } from "../core/tone";
  * color of their own keep it, and the variables, `adaptive: false` or `[data-lg-tone]` rules
  * are the ways to change it.
  *
+ * The tab bar owns its tabs' measure: their icons are drawn at `--lg-tab-icon-size` and the
+ * selected tab takes `--lg-tab-selected-color` when set (neutral otherwise), `!important` too, so an app's `.icon { width }`
+ * or `button { color: inherit }` can't shrink or bleach them; the variables are the way to change
+ * them.
+ *
  * Hidden labels (`[data-lg-labels]`, where the worker draws the text in the glass) must win over
  * any app `color`, so they are `!important` inside the layer. Important declarations reverse the
  * layer order: important rules in the first-declared layer beat important rules in later layers
@@ -92,11 +97,13 @@ const css = `
 :where([data-lg-toolbar-spacer]){flex:1 0 var(--lg-toolbar-space,8px);align-self:stretch;pointer-events:none}
 :where([data-lg-toolbar-spacer][data-sizing=fixed]){flex-grow:0}
 :where([data-lg-toolbar-separator]){flex:none;align-self:stretch;width:1px;margin:5px 2px;background:currentColor;opacity:.14}
-:where([data-lg-tabbar]){--lg-segmented-padding:4.5px;--lg-segment-height:57px;--lg-segment-padding:6px;--lg-segment-gap:0px;font-size:10.5px;font-weight:600;letter-spacing:.005em}
-:where([data-lg-tab]){flex:1 1 0;flex-direction:column;gap:var(--lg-tab-gap,1px);min-width:var(--lg-tab-width,100px);padding-top:2px}
-:where([data-lg-tab-icon]){display:inline-flex;align-items:center;justify-content:center;width:var(--lg-tab-icon-size,26px);height:var(--lg-tab-icon-size,26px);--icon-size:var(--lg-tab-icon-size,26px)}
-:where([data-lg-tab-icon] svg){width:100%;height:100%}
-:where([data-lg-tab-label]){line-height:1.1;white-space:nowrap}
+:where([data-lg-tabbar]){--lg-segmented-padding:4px;--lg-segment-height:50px;--lg-segment-padding:2px;--lg-segment-gap:0px;width:calc(var(--lg-tab-count,5) * var(--lg-tab-width,104px) + 8px);max-width:100%;font-size:10px;font-weight:600;letter-spacing:.01em}
+:where([data-lg-tab]){flex:1 1 0;min-width:0;flex-direction:column;gap:var(--lg-tab-gap,1px);padding-top:1px}
+[data-lg-tab][aria-selected=true]:not([data-lg-labels] *){color:var(--lg-tab-selected-color,inherit)!important}
+:where([data-lg-tab-icon]){display:inline-flex;align-items:center;justify-content:center;flex:none;width:var(--lg-tab-icon-size,28px);height:var(--lg-tab-icon-size,28px);--icon-size:var(--lg-tab-icon-size,28px)}
+[data-lg-tab-icon]>:is(svg,img){width:100%!important;height:100%!important;max-width:none!important}
+:where([data-lg-tab-icon]>img){border-radius:50%;object-fit:cover}
+:where([data-lg-tab-label]){max-width:100%;overflow:hidden;text-overflow:ellipsis;line-height:12px;white-space:nowrap}
 :where([data-lg-menu-popup]){display:flex;flex-direction:column;box-sizing:border-box;min-width:var(--lg-menu-width,128px);padding:var(--lg-menu-padding,4px);outline:none;font-size:12px;line-height:16px}
 :where([data-lg-menu-content]){min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none}
 :where([data-lg-menu-content])::-webkit-scrollbar{display:none}
