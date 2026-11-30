@@ -715,7 +715,7 @@ function MenuPanel({
       // (a toolbar's) or a point there is nothing to hide it, so it grows from, and shrinks to,
       // nothing.
       const panelShape = body(view.panel, radius);
-      if (!glassTrigger) panelShape.alpha = Math.min(1, Math.max(0, view.grown / 0.12));
+      if (!glassTrigger) panelShape.alpha = Math.min(1, Math.max(0, view.grown / SEEDLESS_FADE));
       const shapes = [panelShape];
       if (glassTrigger) shapes.push(body(view.button, Infinity));
       if (own) {
@@ -767,6 +767,7 @@ function MenuPanel({
     };
     const finish = () => {
       if (opening) return;
+      own?.setShapes([], "morph");
       trigger.removeAttribute("data-lg-hidden");
       for (const name of [
         "--lg-menu-icon",
@@ -785,7 +786,7 @@ function MenuPanel({
       apply();
       // A seedless panel is gone once the close reaches zero: its spring's last ripple would
       // only redraw nothing.
-      const gone = !opening && !glassTrigger && state.open.value <= 0;
+      const gone = !opening && !glassTrigger && state.open.value <= SEEDLESS_GONE;
       if (!moving || gone) {
         finish();
         return;
@@ -1467,6 +1468,10 @@ const CONTENT_FROM = 1.305;
 const CONTENT_BLUR = 4;
 /** Closing, the content is gone once the progress has dropped by this much. */
 const CLOSE_GONE = 0.2;
+/** A panel with no glass button to close into fades out over its last third, and is gone
+ * once it is this small: never a lingering dot. */
+const SEEDLESS_FADE = 0.35;
+const SEEDLESS_GONE = 0.04;
 
 interface Morph {
   readonly open: Spring;
@@ -1563,9 +1568,20 @@ function morphFrame(
     x: vertical ? 0 : m.kick.value * (pc.x - bc.x),
     y: vertical ? m.kick.value * (pc.y - bc.y) : 0,
   };
+  // Closing out of a glass button, the panel lands on the whole button, not a seed inside it,
+  // and the button stays its size: the menu becomes the button again.
+  const home = !at.seedless && m.heading.toward === "closed";
+  const landing = home
+    ? {
+        x: lerp(B.x, P.x, h) + kick.x,
+        y: lerp(B.y, P.y, h) + kick.y,
+        width: lerp(B.width, P.width, h),
+        height: lerp(B.height, P.height, h),
+      }
+    : null;
   const cx = nx + (a.x * width) / 2 + kick.x;
   const cy = ny + (a.y * height) / 2 + kick.y;
-  const scale = at.growth * lerp(1, BUTTON_END, g);
+  const scale = home ? at.growth : at.growth * lerp(1, BUTTON_END, g);
   // The melt between button and panel: 24 px for a 56 px button, in proportion to this one, and only once the panel has started to grow. At rest the seed sits inside the button,
   // and a full-size melt would inflate a small button (it then shrank back when the morph ended).
   const merge = 24 * (Math.min(B.width, B.height) / 56) * clamp01(h / 0.15);
@@ -1584,8 +1600,10 @@ function morphFrame(
   const anchorNow = { x: cx, y: cy - (a.y * height) / 2 };
   const anchorRest = { x: P.x + P.width / 2, y: a.y > 0 ? P.y : P.y + P.height };
   return {
-    panel: { x: cx - width / 2, y: cy - height / 2, width, height },
-    button: { x: bc.x + v.x - bw / 2, y: bc.y + v.y - bh / 2, width: bw, height: bh },
+    panel: landing ?? { x: cx - width / 2, y: cy - height / 2, width, height },
+    button: home
+      ? { x: B.x, y: B.y, width: bw, height: bh }
+      : { x: bc.x + v.x - bw / 2, y: bc.y + v.y - bh / 2, width: bw, height: bh },
     buttonScale: scale,
     merge,
     grown: h,
