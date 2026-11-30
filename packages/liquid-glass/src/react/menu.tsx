@@ -786,7 +786,9 @@ function MenuPanel({
       apply();
       // A seedless panel is gone once the close reaches zero: its spring's last ripple would
       // only redraw nothing.
-      const gone = !opening && !glassTrigger && state.open.value <= SEEDLESS_GONE;
+      // Closing, the menu is over once it has reached its button (or nothing): the spring's
+      // last ripples would only hold glass over the button before it shows again.
+      const gone = !opening && state.open.value <= (glassTrigger ? HOME_GONE : SEEDLESS_GONE);
       if (!moving || gone) {
         finish();
         return;
@@ -1472,6 +1474,8 @@ const CLOSE_GONE = 0.2;
  * once it is this small: never a lingering dot. */
 const SEEDLESS_FADE = 0.35;
 const SEEDLESS_GONE = 0.04;
+/** Closing into a glass button, the button shows again once the panel is this close to it. */
+const HOME_GONE = 0.02;
 
 interface Morph {
   readonly open: Spring;
