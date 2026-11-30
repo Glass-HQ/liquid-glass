@@ -13,7 +13,11 @@ export interface GlassTabBarProps extends Omit<GlassSegmentedProps, "kind" | "fl
  * shrink evenly when that is more than the room the bar has, so two tabs make a short bar and
  * five fill a phone's width. Give the bar a `width` to have it fill a space instead.
  */
-export function GlassTabBar({ labelsInGlass = true, material = "regular", ...props }: GlassTabBarProps) {
+export function GlassTabBar({
+  labelsInGlass = true,
+  material = "regular",
+  ...props
+}: GlassTabBarProps) {
   return (
     <GlassSegmented
       {...props}
