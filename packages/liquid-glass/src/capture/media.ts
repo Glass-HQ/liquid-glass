@@ -50,6 +50,9 @@ const inlineSvg = (src: string): boolean => /^data:image\/svg\+xml[;,]/i.test(sr
 /** Whether a loaded image's pixels can be read (and so sent to the worker). */
 export function imageReadable(image: HTMLImageElement, src: string): boolean {
   if (sameOrigin(src) && !inlineSvg(src)) return true;
+  // A cross-origin image is readable exactly when it was loaded with CORS (a load that CORS
+  // refused fails instead). Probing it by drawing would decode it on the main thread.
+  if (!inlineSvg(src)) return image.crossOrigin !== null;
   const known = readable.get(src);
   if (known !== undefined) return known;
   const ok = pixelsReadable(image);
@@ -201,12 +204,56 @@ export function naturalSize(
   return { width: Math.max(1, content.width), height: Math.max(1, content.height), vector: true };
 }
 
+/** Image bytes by URL, shared by every element showing the same image. */
+const blobs = new Map<string, Promise<Blob | null>>();
+
+async function decodeOffThread(
+  image: HTMLImageElement,
+  width: number,
+  height: number,
+): Promise<ImageBitmap | null> {
+  const src = image.currentSrc || image.src;
+  if (!src || isVectorSrc(src) || src.startsWith("blob:")) return null;
+  let blob = blobs.get(src);
+  if (!blob) {
+    const sameOrigin = new URL(src, location.href).origin === location.origin;
+    // From the HTTP cache the image was just loaded into; a cross-origin one needs CORS.
+    blob = fetch(src, {
+      mode: sameOrigin || src.startsWith("data:") ? "same-origin" : "cors",
+      credentials: "same-origin",
+      cache: "force-cache",
+    })
+      .then((response) => (response.ok ? response.blob() : null))
+      .catch(() => null);
+    blobs.set(src, blob);
+    if (blobs.size > 256) blobs.delete(blobs.keys().next().value as string);
+  }
+  const bytes = await blob;
+  if (!bytes) return null;
+  try {
+    return await createImageBitmap(bytes, {
+      resizeWidth: width,
+      resizeHeight: height,
+      resizeQuality: "high",
+      premultiplyAlpha: "premultiply",
+    });
+  } catch {
+    return null;
+  }
+}
+
 /** Decode an element into a premultiplied bitmap of the given size. */
 export async function bitmapOf(
   source: HTMLImageElement | HTMLVideoElement | HTMLCanvasElement,
   width: number,
   height: number,
 ): Promise<ImageBitmap | null> {
+  // An image is decoded from its bytes, which browsers do off the main thread; decoding the
+  // element itself (createImageBitmap(img), drawImage) decodes on it and stalls a frame.
+  if (source instanceof HTMLImageElement) {
+    const decoded = await decodeOffThread(source, width, height);
+    if (decoded) return decoded;
+  }
   try {
     const bitmap = await createImageBitmap(source, {
       resizeWidth: width,

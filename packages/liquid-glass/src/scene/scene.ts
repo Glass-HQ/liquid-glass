@@ -58,6 +58,7 @@ import {
 } from "./surface";
 import type { Bleed, CanvasHost } from "./surface";
 import { TelemetryCounter, createTelemetry } from "./telemetry";
+import { createScrollPredictor } from "./predict";
 import { RESTING_ANGLE, approachAngle, lightAngle, subscribeLight } from "./light";
 import type { Telemetry } from "./telemetry";
 
@@ -442,6 +443,12 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
   let moving = false;
   let touching = false;
   let lastScrollAt = -Infinity;
+  const predictor = createScrollPredictor();
+  /** Frames between reading the scroll and the glass showing (measured: 1.5 in Chrome). */
+  const SCROLL_LEAD_FRAMES = 1.5;
+  /** Time between drawn frames, smoothed: the display's frame time while moving. */
+  let frameMs = 1000 / 60;
+  let lastFrameAt = -Infinity;
   let lastScroll: Float32Array = new Float32Array(0);
 
   // ------------------------------------------------------------------------------------------
@@ -1082,6 +1089,13 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     for (const record of surfaces.values())
       if (record.visible && record.options.labelsInGlass && record.labelsFrom === 0)
         record.labelsFrom = sequence;
+    // Drawn for where the page will be when this frame is shown: about a frame and a half on.
+    const since = now - lastFrameAt;
+    lastFrameAt = now;
+    if (since > 4 && since < 40) frameMs = frameMs * 0.8 + since * 0.2;
+    const predicted = predictor.predict(scroll, now, frameMs * SCROLL_LEAD_FRAMES);
+    // A frame drawn ahead must be followed by one drawn where the scroll came to rest.
+    if (!sameFloats(predicted, scroll)) moving = true;
     client.frame({
       sequence,
       time: now,
@@ -1090,7 +1104,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
         height: window.innerHeight,
         dpr: window.devicePixelRatio || 1,
       },
-      scroll,
+      scroll: predicted,
       surfaces: frames,
     });
     // Layout writes only after everything was read and posted.
