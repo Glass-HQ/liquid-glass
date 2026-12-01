@@ -25,7 +25,7 @@ const MAX_TAPS = 16;
 
 /**
  * The cell size, CSS px, for a frost of `sigma`. A frost too wide for the Gaussian's taps at the
- * largest cell (a progressive blur's strongest) takes larger cells, so the taps still span 2.5
+ * largest cell takes larger cells, so the taps still span 2.5
  * sigma to either side.
  */
 export function frostCell(sigma: number): number {
@@ -46,8 +46,6 @@ export interface Frost {
   /** Multiply a screen CSS position by this to get the frost texture's uv. */
   readonly uvScale: readonly [number, number];
   readonly gamma: number;
-  /** A progressive blur's lighter frosts, lightest first; this one is its strongest. */
-  readonly lighter?: readonly Frost[];
 }
 
 interface Entry {

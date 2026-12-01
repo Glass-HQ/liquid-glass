@@ -43,6 +43,12 @@ Chrome, Safari, Firefox and Electron, and moves at the display's rate, up to 120
 
 ### Breaking changes
 
+- `GlassProgressiveBlur` is rewritten: the browser draws it, as stacked `backdrop-filter` layers
+  faded into each other by gradient masks, instead of the glass renderer. It blurs the real page
+  in step with scrolling, looks the same in every browser, costs no glass surface and needs no
+  `GlassScene`. New `max` (blur at the strong side, default 24 px). `replace` and
+  `progressiveBlurMask` are gone: over see-through content the blur simply blurs what is there.
+
 - `GlassTabBar` takes iOS 26's measures and owns them: a 58 px bar of regular glass, 28 px icons
   and 10 px labels that app styles can't override (tune them with `--lg-tab-width`,
   `--lg-tab-icon-size` and `--lg-tab-selected-color`). Tabs ask for 104 px each and shrink evenly

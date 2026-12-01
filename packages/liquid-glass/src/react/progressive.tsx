@@ -1,58 +1,87 @@
 import type { ComponentPropsWithRef } from "react";
-import type { BlurEdge } from "../protocol";
-import { useGlassSurface, useMergedRef } from "./hooks";
+
+/** The side a progressive blur is strongest at; it fades to nothing at the opposite side. */
+export type BlurEdge = "top" | "right" | "bottom" | "left";
 
 export interface GlassProgressiveBlurProps extends ComponentPropsWithRef<"div"> {
   /** The side the blur is strongest at; it fades out towards the opposite side. Default: "top". */
   edge?: BlurEdge;
-  /** CSS color the blur fades into at its strong side, its alpha the strength (a bar's color). */
+  /** CSS color the blur fades into at its strong side (a bar's color). Default: none. */
   tint?: string | null;
-  /**
-   * For content on a see-through surface (a pane over a translucent window). Laid over such
-   * content, a blur lets the sharp content show through it. With `replace` the blur draws only
-   * the content, as see-through as it was, and the content itself is hidden under it: give the
-   * element holding the content `mask-image: progressiveBlurMask(...)`.
-   */
-  replace?: boolean;
+  /** Blur radius at the strong side, CSS px. Default: 24. */
+  max?: number;
 }
+
+/** Layers, each twice the blur of the one before. */
+const LAYERS = 7;
+
+const toward: Record<BlurEdge, string> = {
+  top: "to top",
+  right: "to right",
+  bottom: "to bottom",
+  left: "to left",
+};
 
 /**
  * A progressive blur: what is behind the element is blurred most at one side and not at all at
- * the other, the way content softens as it scrolls under a toolbar. The scene's renderer draws
- * it, like glass, so it costs what a glass surface of its size costs. Size and place it with CSS
- * (it is a plain `div`, `pointer-events: none` by default), inside a `GlassScene`.
+ * the other, the way content softens as it scrolls under a toolbar.
+ *
+ * The browser draws it, not the glass renderer: stacked `backdrop-filter` layers, each twice as
+ * strong as the last, each faded in and out by a gradient mask so neighbours cross-fade and the
+ * blur deepens smoothly. It blurs the real page, in step with scrolling, and looks the same in
+ * every browser. It needs no `GlassScene`. Size and place it with CSS (it is a plain `div`,
+ * `pointer-events: none`).
  */
 export function GlassProgressiveBlur({
   edge = "top",
   tint = null,
-  replace = false,
-  ref,
+  max = 24,
   style,
+  children,
   ...props
 }: GlassProgressiveBlurProps) {
-  const { ref: surfaceRef } = useGlassSurface({
-    edge: { side: edge, replace },
-    tint,
-    radius: 0,
-    adaptive: false,
-    body: true,
-    material: undefined,
-    smoothing: undefined,
-    labelsInGlass: undefined,
-    bleed: 0,
-    floating: undefined,
-    appearance: undefined,
-    overhang: undefined,
-    lensHeight: undefined,
-  });
-  const mergedRef = useMergedRef<HTMLDivElement>(surfaceRef, ref);
+  const direction = toward[edge];
+  // Bands of three steps overlapping by two, so neighbouring blurs cross-fade.
+  const step = 100 / (LAYERS + 1);
   return (
     <div
       aria-hidden="true"
       data-lg-progressive=""
       {...props}
-      ref={mergedRef}
-      style={{ pointerEvents: "none", ...style }}
-    />
+      style={{ pointerEvents: "none", overflow: "hidden", ...style }}
+    >
+      {Array.from({ length: LAYERS }, (_, i) => {
+        const blur = max / 2 ** (LAYERS - 1 - i);
+        const stops =
+          i === LAYERS - 1
+            ? `transparent ${i * step}%, #000 ${(i + 1) * step}%`
+            : `transparent ${i * step}%, #000 ${(i + 1) * step}%, #000 ${(i + 2) * step}%, transparent ${(i + 3) * step}%`;
+        const mask = `linear-gradient(${direction}, ${stops})`;
+        const filter = `blur(${blur.toFixed(2)}px)`;
+        return (
+          <div
+            key={i}
+            style={{
+              position: "absolute",
+              inset: 0,
+              backdropFilter: filter,
+              WebkitBackdropFilter: filter,
+              maskImage: mask,
+              WebkitMaskImage: mask,
+            }}
+          />
+        );
+      })}
+      {tint && (
+        <div
+          style={{
+            position: "absolute",
+            inset: 0,
+            background: `linear-gradient(${direction}, transparent, ${tint})`,
+          }}
+        />
+      )}
+      {children}
+    </div>
   );
 }

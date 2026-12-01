@@ -1,4 +1,3 @@
-import { EDGE_FROSTS } from "../core/material";
 import type { BackdropReading, DisplayListPatch, FrameMessage, SurfaceFrame } from "../protocol";
 import { Atlas } from "./atlas";
 import { DisplayList, surfaceScale } from "./display-list";
@@ -120,10 +119,6 @@ interface Plan {
   readonly footprint: Box;
   /** Frost sigma rounded to half px (0: none). */
   readonly sigma: number;
-  /** A progressive blur's lighter frosts, lightest first (none for glass). */
-  readonly lighter: readonly number[];
-  /** A progressive blur that draws only the content of the scroller it replaces. */
-  readonly replacing: boolean;
   readonly gamma: number;
   /** Placeholder size in device px. */
   readonly width: number;
@@ -160,8 +155,6 @@ export class Renderer {
   private gpu: Gpu | null;
   private readonly slots = new Map<number, Slot>();
   private page: Layer = { target: null, signature: "", valid: [], usedAt: 0 };
-  /** Only what scrolls inside the scrollers progressive blurs replace, over nothing. */
-  private content: Layer = { target: null, signature: "", valid: [], usedAt: 0 };
   private layers: Layer[] = [];
   private sceneWidth = 0;
   private sceneHeight = 0;
@@ -234,7 +227,6 @@ export class Renderer {
     this.atlas.restore(gl);
     this.list.invalidate();
     this.page = { target: null, signature: "", valid: [], usedAt: 0 };
-    this.content = { target: null, signature: "", valid: [], usedAt: 0 };
     this.layers = [];
     this.sceneWidth = 0;
     this.sceneHeight = 0;
@@ -290,11 +282,7 @@ export class Renderer {
     let started = performance.now();
 
     // Display list and per-frame tables.
-    const replaced = new Set<number>();
-    for (const surface of frame.surfaces)
-      if (surface.material.edge?.replace && surface.replaces !== undefined)
-        replaced.add(surface.replaces);
-    const offsets = this.list.scrollOffsets(frame.scroll, replaced);
+    const offsets = this.list.scrollOffsets(frame.scroll);
     this.list.assignAnchors(frame.surfaces, offsets);
     gpu.painter.sync(this.list, this.atlas, this.list.clipVersion);
     if (!sameFloats(offsets, this.lastOffsets)) {
@@ -330,9 +318,7 @@ export class Renderer {
     const need: Region[] = groups.map(() => []);
     for (let level = groups.length - 1; level >= 0; level -= 1) {
       let region: Region = need[level + 1] ?? [];
-      // A replacing progressive blur reads the content layer, not its level's backdrop.
-      for (const plan of groups[level] ?? [])
-        if (!plan.replacing) region = withBox(region, intersect(plan.paint, view));
+      for (const plan of groups[level] ?? []) region = withBox(region, intersect(plan.paint, view));
       need[level] = region;
     }
     const levels: Level[] = [];
@@ -363,22 +349,12 @@ export class Renderer {
     }
     // Frost is shared by surfaces that read the same backdrop at the same sigma close to one
     // another; surfaces far apart each get their own, so nothing between them is frosted.
-    // A replacing progressive blur reads the content layer instead of its level's backdrop.
-    const contentLevel: Level = {
-      key: "content",
-      signature: `${levels[0]?.signature ?? ""}`,
-      layer: this.content,
-    };
-    const sourceOf = (plan: Plan): Level | undefined =>
-      plan.replacing ? contentLevel : levels[plan.level];
     const frostNeed = new Map<string, Region>();
     for (const plan of plans) {
-      const level = sourceOf(plan);
+      const level = levels[plan.level];
       if (!level || plan.sigma <= 0) continue;
-      for (const sigma of [plan.sigma, ...plan.lighter]) {
-        const id = frostId(level, sigma, plan.gamma);
-        frostNeed.set(id, withBox(frostNeed.get(id) ?? [], plan.read));
-      }
+      const id = frostId(level, plan.sigma, plan.gamma);
+      frostNeed.set(id, withBox(frostNeed.get(id) ?? [], plan.read));
     }
     // What each placeholder shows depends only on the page where it reads and on the lower
     // surfaces that overlap that region (with everything they depend on in turn): a lens gliding
@@ -451,14 +427,7 @@ export class Renderer {
     };
     const frostFor = (plan: Plan, level: Level): Frost | null => {
       if (plan.sigma <= 0) return null;
-      const frost = frostAt(plan, level, plan.sigma);
-      if (!frost || plan.lighter.length === 0) return frost;
-      const lighter: Frost[] = [];
-      for (const sigma of plan.lighter) {
-        const found = frostAt(plan, level, sigma);
-        if (found) lighter.push(found);
-      }
-      return { ...frost, lighter };
+      return frostAt(plan, level, plan.sigma);
     };
     const copies: Copy[] = [];
     // Every backdrop and frost is made first, then every surface is drawn into the GL canvas in
@@ -466,22 +435,6 @@ export class Renderer {
     // pass on the GPU, and a pass on a target costs loading and storing it, so drawing surface
     // by surface (frost, canvas, measure, frost, canvas, measure) paid for the canvas each time.
     const jobs: Job[] = [];
-
-    // Every replacing blur's content, when anything is drawn: a blur that isn't redrawn may
-    // still be drawn into the backdrop of glass above it.
-    const contentNeed = drawn.length
-      ? plans.reduce<Region>(
-          (region, plan) =>
-            plan.replacing ? withBox(region, intersect(plan.paint, view)) : region,
-          [],
-        )
-      : [];
-    if (contentNeed.length) {
-      started = performance.now();
-      this.ensurePage(gpu, contentLevel, contentNeed, scale, view, true);
-      this.content.usedAt = this.frameIndex;
-      timings.underlay += performance.now() - started;
-    }
 
     // Levels above the highest dirty surface are not needed this frame.
     const top = drawn.reduce((most, plan) => Math.max(most, plan.level), -1);
@@ -501,7 +454,6 @@ export class Renderer {
           scale,
           view,
           frostFor,
-          contentLevel,
         );
       }
       level.layer.usedAt = this.frameIndex;
@@ -515,14 +467,13 @@ export class Renderer {
           slot.signature = signatures.get(plan) ?? "";
           continue;
         }
-        const source = plan.replacing ? contentLevel : level;
-        const target = source.layer.target;
+        const target = level.layer.target;
         if (!target) continue;
         const width = region[2] - region[0];
         const height = region[3] - region[1];
         if (width !== plan.width || height !== plan.height) timings.partial += 1;
         timings.pixels += width * height;
-        const frost = frostFor(plan, source);
+        const frost = frostFor(plan, level);
         started = performance.now();
         let spot = spots.get(plan) ?? overflow.place(width, height);
         if (!spot) {
@@ -571,7 +522,6 @@ export class Renderer {
       this.gpu.meter.dispose();
     }
     deleteTarget(gl, this.page.target);
-    deleteTarget(gl, this.content.target);
     for (const layer of this.layers) deleteTarget(gl, layer?.target);
     for (const slot of this.slots.values()) deleteTarget(gl, slot.labels);
     this.atlas.dispose();
@@ -592,10 +542,8 @@ export class Renderer {
   private resizeScene(width: number, height: number): void {
     this.gpu?.meter.forget();
     deleteTarget(this.gl, this.page.target);
-    deleteTarget(this.gl, this.content.target);
     for (const layer of this.layers) deleteTarget(this.gl, layer?.target);
     this.page = { target: null, signature: "", valid: [], usedAt: 0 };
-    this.content = { target: null, signature: "", valid: [], usedAt: 0 };
     this.layers = [];
     this.sceneWidth = width;
     this.sceneHeight = height;
@@ -697,18 +645,8 @@ export class Renderer {
     return area(region) > 0.7 * area(full) ? full : region;
   }
 
-  /**
-   * Paint the page into `level`'s layer where `need` asks. `replacedOnly`: only what scrolls
-   * inside the scrollers progressive blurs replace, over nothing, so its alpha is the content's.
-   */
-  private ensurePage(
-    gpu: Gpu,
-    level: Level,
-    need: Region,
-    scale: number,
-    view: Box,
-    replacedOnly = false,
-  ): void {
+  /** Paint the page into `level`'s layer where `need` asks. */
+  private ensurePage(gpu: Gpu, level: Level, need: Region, scale: number, view: Box): void {
     const layer = level.layer;
     const current = layer.signature === level.signature && layer.target !== null;
     const missing = current ? need.filter((box) => !covers(layer.valid, box)) : need;
@@ -716,7 +654,7 @@ export class Renderer {
     const gl = this.gl;
     layer.target ??= createTarget(gl, this.sceneWidth, this.sceneHeight);
     const painted: Box[] = [];
-    const [r, g, b, a] = replacedOnly ? [0, 0, 0, 0] : this.list.backdrop;
+    const [r, g, b, a] = this.list.backdrop;
     for (const box of missing) {
       const pixels = toPixels(
         intersect(expand(box, MARGIN), view),
@@ -734,7 +672,7 @@ export class Renderer {
       gpu.painter.paint(
         0,
         layer.target,
-        { space: 0, localOrigin: [0, 0], scale, region: pixels, replacedOnly },
+        { space: 0, localOrigin: [0, 0], scale, region: pixels },
         this.atlas,
       );
       painted.push(pixelsToCss(pixels, scale));
@@ -753,7 +691,6 @@ export class Renderer {
     scale: number,
     view: Box,
     frostFor: (plan: Plan, level: Level) => Frost | null,
-    content: Level,
   ): void {
     const layer = level.layer;
     const source = below?.layer.target;
@@ -767,12 +704,10 @@ export class Renderer {
     // Frost and labels are made before the layer is touched, so drawing into it is one pass.
     const prepared = lower.map((plan) => {
       const slot = this.slots.get(plan.surface.id);
-      const replacing = plan.replacing ? content.layer.target : null;
       return {
         plan,
-        replacing,
         labels: slot ? this.labelsFor(gpu, plan, slot, scale) : null,
-        frost: frostFor(plan, replacing ? content : below),
+        frost: frostFor(plan, below),
       };
     });
     for (const box of missing) {
@@ -799,7 +734,7 @@ export class Renderer {
       );
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
-      for (const { plan, replacing, labels, frost } of prepared) {
+      for (const { plan, labels, frost } of prepared) {
         if (!intersects(plan.footprint, region)) continue;
         const surface = plan.surface;
         const [kx, ky] = plan.scale;
@@ -822,12 +757,9 @@ export class Renderer {
             -surface.screen.y / ky,
           ],
           pixel: 1 / (scale * Math.min(kx, ky)),
-          // A replacing blur lays its blurred content over the page here. The page's own content
-          // shows through it a little, which the glass above then frosts or bends anyway.
-          backdrop: replacing ? replacing.texture : source.texture,
+          backdrop: source.texture,
           viewport: { width: view[2], height: view[3] },
           frost,
-          replacing: replacing !== null,
           labels,
           blend: true,
           opacity: surface.opacity,
@@ -913,12 +845,10 @@ export class Renderer {
         job.frost,
         job.labels,
         view,
-        job.plan.replacing,
       );
     for (const { plan, backdrop } of jobs) {
       const body = bodyScreenBox(plan);
-      // A progressive blur has no tone to adapt, so nothing behind it is measured.
-      if (!isEmpty(body) && !plan.surface.material.edge)
+      if (!isEmpty(body))
         gpu.meter.measure(plan.surface.id, backdrop.texture, body, { width: vw, height: vh });
     }
   }
@@ -933,7 +863,6 @@ export class Renderer {
     frost: Frost | null,
     labels: { texture: WebGLTexture; map: readonly [number, number, number, number] } | null,
     view: Box,
-    replacing: boolean,
   ): void {
     const surface = plan.surface;
     const { width, height, dpr } = plan;
@@ -975,7 +904,6 @@ export class Renderer {
       backdrop: backdrop.texture,
       viewport: { width: view[2], height: view[3] },
       frost,
-      replacing,
       labels,
       blend: false,
       opacity: 1,
@@ -1110,8 +1038,6 @@ function planSurface(surface: SurfaceFrame, view: Box, dpr: number): Plan {
     paint,
     footprint,
     sigma,
-    lighter: material.edge && sigma > 0 ? EDGE_FROSTS.slice(0, -1) : [],
-    replacing: material.edge?.replace === true && surface.replaces !== undefined,
     gamma: frostGamma(material),
     width: Math.min(limit, Math.max(1, Math.ceil((surface.size.width + left + right) * dpr))),
     height: Math.min(limit, Math.max(1, Math.ceil((surface.size.height + top + bottom) * dpr))),
