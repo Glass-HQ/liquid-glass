@@ -11,13 +11,13 @@ const messages = [
   "And a last one to scroll to.",
 ];
 
-/** A see-through scroller under two progressive blurs. */
+/** A see-through scroller whose two ends blur. */
 export function Progressive({ night }: { night: boolean }) {
   return (
     <Section
       id="progressive"
       title="Progressive blur"
-      note="Backdrop blurs over see-through content: bubbles and text soften evenly into each end."
+      note="What scrolls blurs into each end, over the photo it scrolls on, which stays sharp."
     >
       <Stage photo="50% 40%" night={night} height={420} className="progressive-stage">
         <div className="progressive-scroller">
@@ -28,8 +28,7 @@ export function Progressive({ night }: { night: boolean }) {
             </div>
           ))}
         </div>
-        <GlassProgressiveBlur edge="top" className="progressive-band" />
-        <GlassProgressiveBlur edge="bottom" className="progressive-band progressive-band-end" />
+        <GlassProgressiveBlur top={96} bottom={96} />
       </Stage>
     </Section>
   );

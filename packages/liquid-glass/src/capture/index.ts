@@ -84,6 +84,8 @@ export interface Capture {
   flush(): void;
   /** Feed a canvas or video element's frames live. Returns a stop function. */
   addSource(element: HTMLCanvasElement | HTMLVideoElement): () => void;
+  /** The scroller `element` is, by id, once the capture has seen it; else null. */
+  scrollerOf(element: Element): number | null;
   destroy(): void;
 }
 
@@ -756,6 +758,7 @@ export function createCapture(
     invalidate,
     flush,
     addSource: (element) => sources.add(element),
+    scrollerOf: (element) => frames.scrollerFor(element)?.id ?? null,
     destroy() {
       if (destroyed) return;
       destroyed = true;

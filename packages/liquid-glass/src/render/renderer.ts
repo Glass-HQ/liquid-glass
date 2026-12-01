@@ -1,6 +1,7 @@
 import type { BackdropReading, DisplayListPatch, FrameMessage, SurfaceFrame } from "../protocol";
 import { Atlas } from "./atlas";
 import { DisplayList, surfaceScale } from "./display-list";
+import { EdgeBlurPass, edgeBlurReach } from "./edge-blur";
 import { FrostCache, frostCell, type Frost } from "./frost";
 import { createTarget, deleteTarget, type GL, type Target } from "./gl";
 import { arrangeShapes, frostGamma, GlassPass, readBounds, type ShapeSet } from "./glass";
@@ -39,6 +40,9 @@ import {
  *    `drawImage` into its placeholder canvas. A surface's inputs are its own frame and the page
  *    and lower surfaces only where it reads, so an unchanged placeholder is never re-presented.
  */
+
+/** The capture's scroller for what is fixed to the viewport (see capture/frames.ts). */
+const FIXED_SCROLLER = 1;
 
 /** Extra CSS px repainted around what glass reads, so small moves reuse the backdrop. */
 const MARGIN = 64;
@@ -147,6 +151,7 @@ interface Gpu {
   readonly frost: FrostCache;
   readonly glass: GlassPass;
   readonly meter: BackdropMeter;
+  readonly edgeBlur: EdgeBlurPass;
 }
 
 export class Renderer {
@@ -294,7 +299,7 @@ export class Renderer {
 
     // 1. Plan.
     const plans = frame.surfaces
-      .filter((surface) => this.slots.has(surface.id))
+      .filter((surface) => this.slots.has(surface.id) && !surface.blur)
       .map((surface) => planSurface(surface, view, dpr))
       .sort((a, b) => a.surface.rank - b.surface.rank || a.surface.id - b.surface.id);
     // A surface only needs to sit a level above the lower-ranked surfaces it overlaps (it reads
@@ -510,6 +515,7 @@ export class Renderer {
     timings.copy += this.copy(copies);
     gpu.meter.flush();
     gl.disable(gl.SCISSOR_TEST);
+    timings.glass += this.drawEdgeBlurs(gpu, frame, view, dpr, offsets);
     this.sweep(gpu, groups.length);
     return timings;
   }
@@ -520,6 +526,7 @@ export class Renderer {
       this.gpu.frost.dispose();
       this.gpu.glass.dispose();
       this.gpu.meter.dispose();
+      this.gpu.edgeBlur.dispose();
     }
     deleteTarget(gl, this.page.target);
     for (const layer of this.layers) deleteTarget(gl, layer?.target);
@@ -536,6 +543,7 @@ export class Renderer {
       frost: new FrostCache(gl),
       glass: new GlassPass(gl),
       meter: new BackdropMeter(gl),
+      edgeBlur: new EdgeBlurPass(gl),
     };
   }
 
@@ -643,6 +651,122 @@ export class Renderer {
     // Splitting a placeholder that changed nearly everywhere saves nothing.
     const area = (box: Box) => (box[2] - box[0]) * (box[3] - box[1]);
     return area(region) > 0.7 * area(full) ? full : region;
+  }
+
+  /**
+   * Progressive blur bands, apart from glass: each draws only the content of its scroller, from
+   * the display list, blurred more and more towards its strong side, into its placeholder. The
+   * page hides that content under the band, so the band is the content there, on any background,
+   * see-through windows included. Returns ms spent.
+   */
+  private drawEdgeBlurs(
+    gpu: Gpu,
+    frame: FrameMessage,
+    view: Box,
+    dpr: number,
+    offsets: Float32Array,
+  ): number {
+    const started = performance.now();
+    const todo: {
+      surface: SurfaceFrame;
+      slot: Slot;
+      band: Box;
+      width: number;
+      height: number;
+      signature: string;
+    }[] = [];
+    for (const surface of frame.surfaces) {
+      const blur = surface.blur;
+      const slot = this.slots.get(surface.id);
+      if (!blur || !slot) continue;
+      const { x, y, width, height } = surface.screen;
+      const band: Box = [x, y, x + width, y + height];
+      const pixelWidth = Math.max(1, Math.ceil(surface.size.width * dpr));
+      const pixelHeight = Math.max(1, Math.ceil(surface.size.height * dpr));
+      const reads = expand(band, edgeBlurReach(blur.max));
+      const signature = `${this.list.pageStamp(reads, offsets)}:${this.scrollVersion}:${JSON.stringify(surface)}:${dpr}`;
+      if (slot.signature === signature) continue;
+      todo.push({ surface, slot, band, width: pixelWidth, height: pixelHeight, signature });
+    }
+    if (!todo.length) return 0;
+    const gl = this.gl;
+    // Packed into the GL canvas top to bottom, one band under the other.
+    const needWidth = Math.max(...todo.map((job) => job.width));
+    const needHeight = todo.reduce((sum, job) => sum + job.height, 0);
+    this.recent.push([needWidth, needHeight]);
+    if (this.recent.length > SHRINK_AFTER_FRAMES) this.recent.shift();
+    if (this.canvas.width < needWidth || this.canvas.height < needHeight) {
+      this.canvas.width = Math.min(
+        this.maxCanvas,
+        Math.max(this.canvas.width, roundUp(needWidth, CANVAS_STEP)),
+      );
+      this.canvas.height = Math.min(
+        this.maxCanvas,
+        Math.max(this.canvas.height, roundUp(needHeight, CANVAS_STEP)),
+      );
+    }
+    const copies: Copy[] = [];
+    const clearCanvas = () => {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+      gl.disable(gl.SCISSOR_TEST);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+    };
+    clearCanvas();
+    let y = 0;
+    for (const job of todo) {
+      const blur = job.surface.blur;
+      if (!blur) continue;
+      if (job.width > this.canvas.width || job.height > this.canvas.height) continue;
+      if (y + job.height > this.canvas.height) {
+        this.copy(copies);
+        copies.length = 0;
+        clearCanvas();
+        y = 0;
+      }
+      const edge = { band: job.band, side: blur.side, max: blur.max, fade: blur.fade };
+      const box = gpu.edgeBlur.sourceBox(edge, view);
+      if (isEmpty(box)) continue;
+      // Over the page, the page's own background is under what it draws, as in the backdrop.
+      const [r, g, b, a] = this.list.backdrop;
+      const clear = blur.page ? ([r * a, g * a, b * a, a] as const) : ([0, 0, 0, 0] as const);
+      const source = gpu.edgeBlur.source(box, dpr, clear);
+      const pixels: Box = [
+        0,
+        0,
+        Math.ceil((box[2] - box[0]) * dpr),
+        Math.ceil((box[3] - box[1]) * dpr),
+      ];
+      gpu.painter.paint(
+        0,
+        source,
+        {
+          space: 1,
+          localOrigin: [-box[0], -box[1]],
+          scale: dpr,
+          region: pixels,
+          only: this.list.within(offsets, blur.scroller, blur.page ? FIXED_SCROLLER : -1),
+        },
+        this.atlas,
+      );
+      gpu.edgeBlur.blur(edge, box, dpr, [0, y], this.canvas.height);
+      copies.push({
+        slot: job.slot,
+        x: 0,
+        y,
+        width: job.width,
+        height: job.height,
+        dx: 0,
+        dy: 0,
+        canvasWidth: job.width,
+        canvasHeight: job.height,
+      });
+      job.slot.signature = job.signature;
+      y += job.height;
+    }
+    this.copy(copies);
+    return performance.now() - started;
   }
 
   /** Paint the page into `level`'s layer where `need` asks. */

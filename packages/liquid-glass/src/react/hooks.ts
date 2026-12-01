@@ -121,6 +121,7 @@ export function useGlassSurface(options: SurfaceOptions): {
     appearance,
     adaptive,
     specular,
+    blur,
   } = options;
 
   // Without an engine there is no scene to mark the fallback, so mark it here.
@@ -153,6 +154,11 @@ export function useGlassSurface(options: SurfaceOptions): {
     appearance,
     adaptive,
     specular,
+    blur?.side,
+    blur?.max,
+    blur?.fade,
+    blur?.page,
+    blur?.scroller,
   ]);
 
   const ref = useCallback((node: HTMLElement | null) => setElement(node), []);

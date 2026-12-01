@@ -15,6 +15,7 @@ const UNIFORMS = [
   "uScale",
   "uTarget",
   "uCull",
+  "uOnly",
 ] as const;
 
 /** Texture units the painter binds; other passes use their own. */
@@ -38,6 +39,11 @@ export interface PaintOptions {
   readonly scale: number;
   /** Device-px region to paint; everything else is left alone. */
   readonly region: Box;
+  /**
+   * Paint only the page's items in the scrollers this table marks (see `DisplayList.within`),
+   * none of any surface's.
+   */
+  readonly only?: Float32Array;
 }
 
 /**
@@ -51,6 +57,7 @@ export class ItemPainter {
   private readonly vao: WebGLVertexArrayObject;
   private readonly buffer: WebGLBuffer;
   private readonly scroll: DataTexture;
+  private readonly scrollOnly: DataTexture;
   private readonly owners: DataTexture;
   private readonly clips: DataTexture;
   private readonly empty: WebGLTexture;
@@ -63,6 +70,7 @@ export class ItemPainter {
     this.vao = gl.createVertexArray();
     this.buffer = gl.createBuffer();
     this.scroll = new DataTexture(gl, 1024);
+    this.scrollOnly = new DataTexture(gl, 1024);
     this.owners = new DataTexture(gl, 2);
     this.clips = new DataTexture(gl, 768);
     this.empty = gl.createTexture();
@@ -77,6 +85,7 @@ export class ItemPainter {
     gl.bindVertexArray(null);
     // Empty tables still need storage so texelFetch has something to read.
     this.scroll.upload(new Float32Array(4), 1);
+    this.scrollOnly.upload(new Float32Array(4), 1);
     this.owners.upload(new Float32Array(8), 2);
     this.clips.upload(new Float32Array(12), 3);
   }
@@ -131,7 +140,11 @@ export class ItemPainter {
     gl.uniform1f(u.uScale, options.scale);
     gl.uniform2f(u.uTarget, target.width, target.height);
     gl.uniform4f(u.uCull, x0, y0, x1, y1);
-    this.bind(UNIT_SCROLL, this.scroll.texture, u.uScroll);
+    gl.uniform1i(u.uOnly, options.only ? 1 : 0);
+    if (options.only) {
+      this.scrollOnly.upload(options.only, Math.max(1, options.only.length / 4));
+      this.bind(UNIT_SCROLL, this.scrollOnly.texture, u.uScroll);
+    } else this.bind(UNIT_SCROLL, this.scroll.texture, u.uScroll);
     this.bind(UNIT_OWNERS, this.owners.texture, u.uOwners);
     this.bind(UNIT_CLIPS, this.clips.texture, u.uClips);
     gl.bindVertexArray(this.vao);

@@ -352,16 +352,6 @@ a {
   color: #fff;
 }
 
-.progressive-band {
-  position: absolute;
-  inset: 0 0 auto;
-  height: 96px;
-}
-
-.progressive-band-end {
-  inset: auto 0 0;
-}
-
 .gradient-stage {
   display: grid;
   grid-template-columns: repeat(4, 1fr);

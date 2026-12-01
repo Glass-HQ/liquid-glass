@@ -10,6 +10,8 @@
 
 import type {
   Appearance,
+  BlurEdge,
+  EdgeBlur,
   Material,
   MaterialKind,
   Radii,
@@ -142,6 +144,19 @@ export interface SurfaceOptions {
   readonly specular?: boolean;
   /** The shadow will lift (a menu's button): keep room for a floating shadow from the start. */
   readonly liftable?: boolean;
+  /**
+   * Draw a progressive blur band instead of glass (see `GlassProgressiveBlur`): the content that
+   * scrolls in `scroller` (or, with `page`, the page under the element), blurred most at `side`.
+   */
+  readonly blur?: {
+    readonly side: BlurEdge;
+    readonly max: number;
+    readonly fade: number;
+    /** Blur what the page draws under the element, not what scrolls in `scroller`. */
+    readonly page: boolean;
+    /** The scroller whose content the band draws (ignored with `page`). */
+    readonly scroller: Element | null;
+  } | null;
 }
 
 /**
@@ -233,6 +248,13 @@ interface SurfaceRecord {
     adaptive: boolean | null;
     shadowLift: number;
     specular: boolean | null;
+    blur: {
+      side: BlurEdge;
+      max: number;
+      fade: number;
+      page: boolean;
+      scroller: Element | null;
+    } | null;
   };
   /** The specular highlights' axis now, easing towards the light. */
   lightAngle: number;
@@ -797,6 +819,15 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     return record.material;
   };
 
+  /** A progressive blur band's frame: what it draws, by scroller id once the capture knows it. */
+  const edgeBlurOf = (record: SurfaceRecord): { blur?: EdgeBlur } => {
+    const blur = record.options.blur;
+    if (!blur) return {};
+    const scroller = blur.page ? 0 : blur.scroller ? capture?.scrollerOf(blur.scroller) : null;
+    const { side, max, fade, page } = blur;
+    return { blur: { side, max, fade, page, scroller: scroller ?? -1 } };
+  };
+
   const shapesOf = (record: SurfaceRecord): readonly Shape[] => {
     if (record.shapes) return record.shapes;
     const extra: Shape[] = [];
@@ -1005,6 +1036,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
         opacity: record.opacity,
         bleed: record.bleed,
         labelsInGlass: record.options.labelsInGlass,
+        ...edgeBlurOf(record),
       });
       const { canvas, element, host } = record;
       const geometry = canvasGeometry(
@@ -1181,6 +1213,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
           o.specular = next.specular ?? null;
           syncLight();
         }
+        if ("blur" in next) o.blur = next.blur ?? null;
         if ("labelsInGlass" in next && (next.labelsInGlass ?? false) !== o.labelsInGlass) {
           o.labelsInGlass = next.labelsInGlass ?? false;
           record.labelsShown = false;
@@ -1235,6 +1268,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
         adaptive: surfaceOptions.adaptive ?? null,
         shadowLift: surfaceOptions.shadowLift ?? 0,
         specular: surfaceOptions.specular ?? null,
+        blur: surfaceOptions.blur ?? null,
       },
       lightAngle: RESTING_ANGLE,
       lifted: surfaceOptions.liftable ?? false,

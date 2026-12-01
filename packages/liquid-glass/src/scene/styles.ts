@@ -45,6 +45,7 @@ const css = `
 [data-lg-canvas]{position:absolute;display:block;z-index:-1;pointer-events:none;margin:0;padding:0;border:0;max-width:none;max-height:none;background:none}
 [data-lg-surface]{isolation:isolate}
 [data-lg-fallback]>[data-lg-canvas]{display:none}
+[data-lg-blur-band][data-lg-fallback]{display:none}
 .${boostClass}{position:fixed;top:0;left:0;width:1px;height:1px;pointer-events:none}
 .${boostPacerClass}{position:absolute;top:0;left:0;width:8px;height:8px;overflow:scroll;scrollbar-width:none;pointer-events:none}
 .${boostPacerClass}::-webkit-scrollbar{display:none}

@@ -222,6 +222,32 @@ export class DisplayList {
    * from the frame's [id, dx, dy, ...] scroll-position deltas. Content moves opposite to the
    * scroll position, and a nested scroller carries every ancestor's movement too.
    */
+  /**
+   * `offsets` (see `scrollOffsets`) with the third number of every scroller inside `scroller`
+   * (itself included) set to 1, for painting only what scrolls there; none inside `except`.
+   */
+  within(offsets: Float32Array, scroller: number, except = -1): Float32Array {
+    this.ensureTables();
+    const out = offsets.slice();
+    const root = this.scrollerIndex.get(scroller);
+    if (root === undefined) return out;
+    const skip = this.scrollerIndex.get(except) ?? -1;
+    const count = this.scrollerParent.length;
+    for (let index = 0; index < count; index += 1) {
+      for (let at = index, guard = 0; at >= 0 && guard < 64; guard += 1) {
+        if (at === skip) break;
+        if (at === root) {
+          out[index * 4 + 2] = 1;
+          break;
+        }
+        const parent = this.scrollerParent[at] ?? -1;
+        if (parent === at) break;
+        at = parent;
+      }
+    }
+    return out;
+  }
+
   scrollOffsets(scroll: Float32Array): Float32Array {
     this.ensureTables();
     const count = this.scrollerParent.length;

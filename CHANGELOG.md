@@ -24,11 +24,14 @@ Chrome, Safari, Firefox and Electron, and moves at the display's rate, up to 120
   It changes calmly: only when the change would show, after the content has called for it for a
   moment, and with a half-second fade of the glass, its dimming and its labels, never a cut.
   Glass sitting close together (a bar and the buttons beside it) adapts as one group.
-- `GlassProgressiveBlur`: content softens as it scrolls under a bar, blurred most at one edge and
-  not at all a little way in. The renderer draws it, like glass, so it costs what a glass surface
-  of its size costs. With `replace` it works over see-through content too (a pane over a
-  translucent window): it draws only what scrolls beside it, and `progressiveBlurMask` hides that
-  content under it, so the sharp content never shows through the blurred copy.
+- `GlassProgressiveBlur`: put beside a scroller, it softens what scrolls there towards the edges
+  given (`top`, `right`, `bottom`, `left`, in px or any CSS length), up to `max` at the very edge.
+  The renderer draws each band from its copy of the scroller's content, blurred over nothing
+  else, while the scroller's own content is hidden under the bands, so it looks the same over an
+  opaque page, a translucent pane and a see-through desktop window, with no sharp copy showing
+  through. The blur grows smoothly across the band: one Gaussian whose radius rises with distance,
+  read from mipmaps, not stacked layers. `page` blurs the whole page at the window's edges, for a
+  page that scrolls as a document under a fixed header or tab bar.
 - Glass far apart no longer repaints or frosts the page between it. A bar at the top and one at
   the bottom of a long page each keep their own part of the backdrop.
 - The texture atlas starts small, grows as it fills, and gives pages back once content that
@@ -43,17 +46,10 @@ Chrome, Safari, Firefox and Electron, and moves at the display's rate, up to 120
 
 ### Breaking changes
 
-- `GlassProgressiveBlur` is rewritten: the browser draws it, as stacked `backdrop-filter` layers
-  faded into each other by gradient masks, instead of the glass renderer. It blurs the real page
-  in step with scrolling, looks the same in every browser, costs no glass surface and needs no
-  `GlassScene`. New `max` (blur at the strong side, default 24 px). `replace` and
-  `progressiveBlurMask` are gone: over see-through content the blur simply blurs what is there.
-- `GlassBlurEdges`: wrap a scroller and its content blurs and fades out under a `top` and a
-  `bottom` band (CSS px). Use it to soften a scroller's edges wherever nothing opaque is behind
-  the content, such as a see-through desktop window: there a `backdrop-filter` alone turns the
-  transparent pixels black and lets the sharp content show through. `GlassBlurEdges` is the
-  blur's backdrop root, so it blurs only its own content, and it fades that content out under the
-  bands. It looks the same over an opaque page.
+- `GlassProgressiveBlur` is rebuilt from scratch (see above): it no longer lays a blur over
+  whatever is behind it, but stands beside a scroller and blurs that scroller's content. `edge`
+  and `tint` are gone, replaced by the `top`, `right`, `bottom` and `left` band sizes; `max`
+  defaults to 12 px. `GlassBlurEdges`, `progressiveBlurMask` and `replace` are gone.
 
 - `GlassTabBar` takes iOS 26's measures and owns them: a 58 px bar of regular glass, 28 px icons
   and 10 px labels that app styles can't override (tune them with `--lg-tab-width`,
