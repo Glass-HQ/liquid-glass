@@ -149,7 +149,10 @@ export interface EdgeBlur {
   readonly side: BlurEdge;
   /** Sigma at the strong side, CSS px. */
   readonly max: number;
-  /** CSS px at the weak side over which the band fades in over the content. */
+  /**
+   * The share of the band, from its weak side, over which it fades in (0: drawn whole). Over a
+   * scroller the band lies under the content, which fades out over it.
+   */
   readonly fade: number;
   readonly scroller: number;
   readonly page: boolean;

@@ -25,7 +25,7 @@ uniform int uAlong;
 uniform vec2 uRamp;
 // sigma at the strong side, CSS px
 uniform float uMax;
-// CSS px past the weak side over which the output fades in (0: no fade)
+// share of the band, from its weak side, over which the output fades in (0: no fade)
 uniform float uFade;
 
 out vec4 outColor;
@@ -61,6 +61,9 @@ void main() {
     }
   }
   vec4 color = sum / weights;
-  if (uFade > 0.0) color *= smoothstep(0.0, 1.0, abs(along - uRamp.x) / uFade);
+  // The band cross-fades with the content it lies under between 30% and 80% of the way to the
+  // edge (see GlassProgressiveBlur's mask), where its blur is already a few px: a copy a frame
+  // behind the scrolling content is soft there, never a sharp double.
+  if (uFade > 0.0) color *= smoothstep(0.3, 0.8, t);
   outColor = color;
 }

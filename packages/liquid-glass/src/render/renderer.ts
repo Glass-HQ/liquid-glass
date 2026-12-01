@@ -673,6 +673,7 @@ export class Renderer {
       band: Box;
       width: number;
       height: number;
+      scale: number;
       signature: string;
     }[] = [];
     for (const surface of frame.surfaces) {
@@ -681,12 +682,16 @@ export class Renderer {
       if (!blur || !slot) continue;
       const { x, y, width, height } = surface.screen;
       const band: Box = [x, y, x + width, y + height];
-      const pixelWidth = Math.max(1, Math.ceil(surface.size.width * dpr));
-      const pixelHeight = Math.max(1, Math.ceil(surface.size.height * dpr));
+      // Under content, a band shows only where the content has faded and its blur has grown, so
+      // it is drawn at CSS resolution: a quarter of the pixels on a 2x display. Over the page it
+      // stands in for the content at its weak side, so it keeps the display's resolution.
+      const scale = blur.page ? dpr : Math.min(dpr, 1);
+      const pixelWidth = Math.max(1, Math.ceil(surface.size.width * scale));
+      const pixelHeight = Math.max(1, Math.ceil(surface.size.height * scale));
       const reads = expand(band, edgeBlurReach(blur.max));
-      const signature = `${this.list.pageStamp(reads, offsets)}:${this.scrollVersion}:${JSON.stringify(surface)}:${dpr}`;
+      const signature = `${this.list.pageStamp(reads, offsets)}:${this.scrollVersion}:${JSON.stringify(surface)}:${scale}`;
       if (slot.signature === signature) continue;
-      todo.push({ surface, slot, band, width: pixelWidth, height: pixelHeight, signature });
+      todo.push({ surface, slot, band, width: pixelWidth, height: pixelHeight, scale, signature });
     }
     if (!todo.length) return 0;
     const gl = this.gl;
@@ -731,12 +736,13 @@ export class Renderer {
       // Over the page, the page's own background is under what it draws, as in the backdrop.
       const [r, g, b, a] = this.list.backdrop;
       const clear = blur.page ? ([r * a, g * a, b * a, a] as const) : ([0, 0, 0, 0] as const);
-      const source = gpu.edgeBlur.source(box, dpr, clear);
+      const k = job.scale;
+      const source = gpu.edgeBlur.source(box, k, clear);
       const pixels: Box = [
         0,
         0,
-        Math.ceil((box[2] - box[0]) * dpr),
-        Math.ceil((box[3] - box[1]) * dpr),
+        Math.ceil((box[2] - box[0]) * k),
+        Math.ceil((box[3] - box[1]) * k),
       ];
       gpu.painter.paint(
         0,
@@ -744,13 +750,13 @@ export class Renderer {
         {
           space: 1,
           localOrigin: [-box[0], -box[1]],
-          scale: dpr,
+          scale: k,
           region: pixels,
           only: this.list.within(offsets, blur.scroller, blur.page ? FIXED_SCROLLER : -1),
         },
         this.atlas,
       );
-      gpu.edgeBlur.blur(edge, box, dpr, [0, y], this.canvas.height);
+      gpu.edgeBlur.blur(edge, box, k, [0, y], this.canvas.height);
       copies.push({
         slot: job.slot,
         x: 0,

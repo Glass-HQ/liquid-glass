@@ -41,18 +41,34 @@ const present = (size: BlurSize): boolean =>
 const css = (size: BlurSize): string => (typeof size === "number" ? `${size}px` : size);
 
 /**
- * A mask that hides the scroller's content under the bands along one axis, cut exactly at their
- * inner side. Nothing cross-fades there: a band's blur is nothing at its inner side and grows from
- * there, so its copy of the content meets the content itself pixel for pixel, and the change from
- * sharp to blurred happens inside the band, gradually.
+ * Over a scroller the band lies under the content, and the two cross-fade between 30% and 80% of
+ * the way from the band's inner side to the edge (the shader fades the band in over the same
+ * stretch). The blur is already a few px there, so the band's copy, drawn by the worker a frame
+ * behind the scrolling content, is soft wherever it shows: no sharp doubles, no seam.
  */
+const BAND_FADE = 1;
+const CONTENT_FADE = [0.3, 0.8] as const;
+
+/** The content's opacity at `t` (0: the band's inner side, 1: the edge), eased. */
+const contentAlpha = (t: number): number => {
+  const x = Math.min(1, Math.max(0, (t - CONTENT_FADE[0]) / (CONTENT_FADE[1] - CONTENT_FADE[0])));
+  return 1 - x * x * (3 - 2 * x);
+};
+
+/** Points along a band where the content's opacity is given to the mask. */
+const STOPS = Array.from({ length: 9 }, (_, index) => index / 8);
+
+/** A mask that fades the scroller's content out under the bands along one axis. */
 function axisMask(direction: "bottom" | "right", start: BlurSize, end: BlurSize): string | null {
   if (!present(start) && !present(end)) return null;
-  const from = css(start);
-  const to = `calc(100% - ${css(end)})`;
+  const at = (size: BlurSize, t: number) => `calc(${css(size)} * ${+(1 - t).toFixed(4)})`;
   const stops = [
-    present(start) ? `transparent ${from}, #000 ${from}` : "#000 0px",
-    present(end) ? `#000 ${to}, transparent ${to}` : "#000 100%",
+    ...(present(start)
+      ? STOPS.toReversed().map((t) => `rgba(0,0,0,${contentAlpha(t).toFixed(3)}) ${at(start, t)}`)
+      : ["#000 0px"]),
+    ...(present(end)
+      ? STOPS.map((t) => `rgba(0,0,0,${contentAlpha(t).toFixed(3)}) calc(100% - ${at(end, t)})`)
+      : ["#000 100%"]),
   ];
   return `linear-gradient(to ${direction}, ${stops.join(", ")})`;
 }
@@ -93,7 +109,7 @@ function Band(props: {
 }) {
   const { side, size, max, page, scroller, className } = props;
   const { ref } = useGlassSurface({
-    blur: { side, max, fade: 0, page, scroller },
+    blur: { side, max, fade: page ? 0 : BAND_FADE, page, scroller },
     bleed: 0,
     body: false,
     adaptive: false,
@@ -116,11 +132,10 @@ function Band(props: {
  * scroller's edges.
  *
  * The scene's renderer draws each band from its own copy of the scroller's content (the copy it
- * draws glass from), blurred, over nothing else, and the scroller's own content is hidden under
- * the bands, the blurred copy fading in over it at their inner side. So a sharp copy never shows
- * behind the blurred one, nothing behind the content is drawn twice, and it looks the same over
- * an opaque page, a translucent pane and a see-through desktop window. What isn't in the scroller
- * (a floating header, a composer) stays as it is.
+ * draws glass from), blurred more and more towards the edge, over nothing else, and lays it under
+ * the scroller, whose own content fades out over it. Nothing behind the content is drawn twice,
+ * so it looks the same over an opaque page, a translucent pane and a see-through desktop window.
+ * What isn't in the scroller (a floating header, a composer) stays as it is.
  *
  * For a page that scrolls as a document, use `page`. Needs a `GlassScene`; without one, or where
  * glass is unavailable, the content shows unblurred.
@@ -193,7 +208,19 @@ export function GlassProgressiveBlur({
     return () => observer.disconnect();
   }, [root, scroller]);
 
-  // The scroller's own content hides under the bands, unless glass can't draw them.
+  // The bands lie under the scroller's content, inside its parent, which is made a stacking
+  // context for it (as glass surfaces are) so they stay above the parent's own background.
+  useLayoutEffect(() => {
+    const parent = root?.parentElement;
+    if (!parent || page) return;
+    const before = parent.style.isolation;
+    if (getComputedStyle(parent).isolation !== "isolate") parent.style.isolation = "isolate";
+    return () => {
+      parent.style.isolation = before;
+    };
+  }, [root, page]);
+
+  // The scroller's own content fades out over the bands, unless glass can't draw them.
   const many = masks.length > 1;
   useLayoutEffect(() => {
     if (!scroller || !drawn || failed || !mask) return;
@@ -252,7 +279,7 @@ export function GlassProgressiveBlur({
       {...props}
       ref={rootRef}
       className={className}
-      style={{ position: "absolute", zIndex: 1, pointerEvents: "none", ...style }}
+      style={{ position: "absolute", zIndex: -1, pointerEvents: "none", ...style }}
     >
       {bands}
     </div>
