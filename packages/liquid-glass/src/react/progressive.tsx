@@ -36,14 +36,17 @@ export interface GlassProgressiveBlurProps extends Omit<ComponentPropsWithRef<"d
   page?: boolean;
 }
 
-/** CSS px at a band's inner side over which it fades in over the sharp content. */
-const FADE = 8;
+/**
+ * How much of a band, from its inner side, fades in over the sharp content: most of it, so sharp
+ * turns blurred gradually, with no line where one ends. For CSS-length bands, a fixed px.
+ */
+const FADE_SHARE = 0.6;
+const FADE = 24;
 
 const present = (size: BlurSize): boolean =>
   typeof size === "number" ? size > 0 : size !== "" && size !== "0" && size !== "0px";
 const css = (size: BlurSize): string => (typeof size === "number" ? `${size}px` : size);
-const fadeOf = (size: BlurSize): number =>
-  typeof size === "number" ? Math.min(FADE, size / 2) : FADE;
+const fadeOf = (size: BlurSize): number => (typeof size === "number" ? size * FADE_SHARE : FADE);
 
 /**
  * A mask that hides the scroller's content under the bands along one axis, except at their inner

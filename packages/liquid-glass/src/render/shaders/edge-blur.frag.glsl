@@ -38,7 +38,9 @@ void main() {
   vec2 p = uOrigin + (frag - uSpot) / uDpr;
   float along = uAlong == 0 ? p.x : p.y;
   float t = clamp((along - uRamp.x) / (uRamp.y - uRamp.x), 0.0, 1.0);
-  float sigma = uMax * t;
+  // Eased in: the eye reads blur by its radius's ratio, so a linear ramp looks like a sudden
+  // step near the weak side. Squared, the blur creeps in and deepens towards the edge.
+  float sigma = uMax * t * t;
 
   vec4 sum = vec4(0.0);
   float weights = 0.0;
@@ -59,6 +61,6 @@ void main() {
     }
   }
   vec4 color = sum / weights;
-  if (uFade > 0.0) color *= clamp(abs(along - uRamp.x) / uFade, 0.0, 1.0);
+  if (uFade > 0.0) color *= smoothstep(0.0, 1.0, abs(along - uRamp.x) / uFade);
   outColor = color;
 }
