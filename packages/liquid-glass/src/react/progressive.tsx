@@ -36,27 +36,20 @@ export interface GlassProgressiveBlurProps extends Omit<ComponentPropsWithRef<"d
   page?: boolean;
 }
 
-/**
- * How much of a band, from its inner side, fades in over the sharp content: most of it, so sharp
- * turns blurred gradually, with no line where one ends. For CSS-length bands, a fixed px.
- */
-const FADE_SHARE = 0.6;
-const FADE = 24;
-
 const present = (size: BlurSize): boolean =>
   typeof size === "number" ? size > 0 : size !== "" && size !== "0" && size !== "0px";
 const css = (size: BlurSize): string => (typeof size === "number" ? `${size}px` : size);
-const fadeOf = (size: BlurSize): number => (typeof size === "number" ? size * FADE_SHARE : FADE);
 
 /**
- * A mask that hides the scroller's content under the bands along one axis, except at their inner
- * side, where each band fades in over it. The content stays whole there: two layers fading
- * across each other would let what is behind them show through where they cross.
+ * A mask that hides the scroller's content under the bands along one axis, cut exactly at their
+ * inner side. Nothing cross-fades there: a band's blur is nothing at its inner side and grows from
+ * there, so its copy of the content meets the content itself pixel for pixel, and the change from
+ * sharp to blurred happens inside the band, gradually.
  */
 function axisMask(direction: "bottom" | "right", start: BlurSize, end: BlurSize): string | null {
   if (!present(start) && !present(end)) return null;
-  const from = `calc(${css(start)} - ${fadeOf(start)}px)`;
-  const to = `calc(100% - ${css(end)} + ${fadeOf(end)}px)`;
+  const from = css(start);
+  const to = `calc(100% - ${css(end)})`;
   const stops = [
     present(start) ? `transparent ${from}, #000 ${from}` : "#000 0px",
     present(end) ? `#000 ${to}, transparent ${to}` : "#000 100%",
@@ -100,7 +93,7 @@ function Band(props: {
 }) {
   const { side, size, max, page, scroller, className } = props;
   const { ref } = useGlassSurface({
-    blur: { side, max, fade: page ? 0 : fadeOf(size), page, scroller },
+    blur: { side, max, fade: 0, page, scroller },
     bleed: 0,
     body: false,
     adaptive: false,

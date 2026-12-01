@@ -30,9 +30,9 @@ Chrome, Safari, Firefox and Electron, and moves at the display's rate, up to 120
   else, while the scroller's own content is hidden under the bands, so it looks the same over an
   opaque page, a translucent pane and a see-through desktop window, with no sharp copy showing
   through. The blur grows smoothly across the band: one Gaussian whose radius rises with distance,
-  read from mipmaps, not stacked layers. The blur eases in (its radius rises with the square of the
-  distance) and the band cross-fades over most of its length, so content goes from sharp to
-  blurred with no visible line. `page` blurs the whole page at the window's edges, for a
+  read from mipmaps, not stacked layers. The blur eases in from nothing at the band's inner side,
+  where the content itself is cut exactly, so the band's copy meets it pixel for pixel: no
+  cross-fade and no visible line. `page` blurs the whole page at the window's edges, for a
   page that scrolls as a document under a fixed header or tab bar.
 - Glass far apart no longer repaints or frosts the page between it. A bar at the top and one at
   the bottom of a long page each keep their own part of the backdrop.
