@@ -53,8 +53,8 @@ export { GlassColorPicker } from "./color-picker";
 export type { GlassColorPickerProps } from "./color-picker";
 export { GlassGroup } from "./group";
 export type { GlassGroupProps } from "./group";
-export { GlassProgressiveBlur } from "./progressive";
-export type { GlassProgressiveBlurProps } from "./progressive";
+export { GlassBlurEdges, GlassProgressiveBlur } from "./progressive";
+export type { GlassBlurEdgesProps, GlassProgressiveBlurProps } from "./progressive";
 export type { BlurEdge } from "./progressive";
 export {
   useGlassScene,

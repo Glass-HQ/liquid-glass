@@ -48,6 +48,12 @@ Chrome, Safari, Firefox and Electron, and moves at the display's rate, up to 120
   in step with scrolling, looks the same in every browser, costs no glass surface and needs no
   `GlassScene`. New `max` (blur at the strong side, default 24 px). `replace` and
   `progressiveBlurMask` are gone: over see-through content the blur simply blurs what is there.
+- `GlassBlurEdges`: wrap a scroller and its content blurs and fades out under a `top` and a
+  `bottom` band (CSS px). Use it to soften a scroller's edges wherever nothing opaque is behind
+  the content, such as a see-through desktop window: there a `backdrop-filter` alone turns the
+  transparent pixels black and lets the sharp content show through. `GlassBlurEdges` is the
+  blur's backdrop root, so it blurs only its own content, and it fades that content out under the
+  bands. It looks the same over an opaque page.
 
 - `GlassTabBar` takes iOS 26's measures and owns them: a 58 px bar of regular glass, 28 px icons
   and 10 px labels that app styles can't override (tune them with `--lg-tab-width`,
