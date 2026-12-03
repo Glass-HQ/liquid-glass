@@ -24,16 +24,12 @@ Chrome, Safari, Firefox and Electron, and moves at the display's rate, up to 120
   It changes calmly: only when the change would show, after the content has called for it for a
   moment, and with a half-second fade of the glass, its dimming and its labels, never a cut.
   Glass sitting close together (a bar and the buttons beside it) adapts as one group.
-- `GlassProgressiveBlur`: put beside a scroller, it softens what scrolls there towards the edges
-  given (`top`, `right`, `bottom`, `left`, in px or any CSS length), up to `max` at the very edge.
-  The renderer draws each band from its copy of the scroller's content, blurred over nothing
-  else, while the scroller's own content is hidden under the bands, so it looks the same over an
-  opaque page, a translucent pane and a see-through desktop window, with no sharp copy showing
-  through. The blur grows smoothly across the band: one Gaussian whose radius rises with distance,
-  read from mipmaps, not stacked layers. The band lies under the scroller and the content fades out
-  over it only where the blur is already a few px, so the band's copy, a frame behind while
-  scrolling, is never a sharp double. Bands under content are drawn at CSS resolution. `page` blurs the whole page at the window's edges, for a
-  page that scrolls as a document under a fixed header or tab bar.
+- `GlassProgressiveBlur`: put beside a scroller (or with `page`, over the window's edges), it
+  blurs what lies under the edges given (`top`, `right`, `bottom`, `left`, in px or any CSS
+  length) more and more towards the edge, up to `max` (64 px). The browser draws it: five
+  `backdrop-filter` layers, each blurring twice as much and masked to a shorter eased reach, so
+  it stays in step with scrolling and takes the colour of what passes under it. It needs no
+  `GlassScene`.
 - Glass far apart no longer repaints or frosts the page between it. A bar at the top and one at
   the bottom of a long page each keep their own part of the backdrop.
 - The texture atlas starts small, grows as it fills, and gives pages back once content that

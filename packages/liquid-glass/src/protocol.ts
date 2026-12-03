@@ -135,29 +135,6 @@ export interface DisplayListPatch {
 
 export type MaterialKind = "regular" | "clear";
 
-/** The side of a band a progressive blur is strongest at; it is none at the opposite side. */
-export type BlurEdge = "top" | "right" | "bottom" | "left";
-
-/**
- * A progressive blur band instead of glass, drawn most at `side` and not at all at the opposite
- * side. Over a scroller: what scrolls in `scroller` (and in scrollers inside it) is drawn blurred
- * over nothing else, and the page hides that content under the band, so only the blurred copy
- * shows. Over the page (`page`): everything the page draws under the band, its background
- * included, but what is fixed to the viewport.
- */
-export interface EdgeBlur {
-  readonly side: BlurEdge;
-  /** Sigma at the strong side, CSS px. */
-  readonly max: number;
-  /**
-   * The share of the band, from its weak side, over which it fades in (0: drawn whole). Over a
-   * scroller the band lies under the content, which fades out over it.
-   */
-  readonly fade: number;
-  readonly scroller: number;
-  readonly page: boolean;
-}
-
 export type Appearance = "light" | "dark";
 
 /**
@@ -265,8 +242,6 @@ export interface SurfaceFrame {
   readonly bleed: readonly [top: number, right: number, bottom: number, left: number];
   /** Whether items owned by this surface are drawn by the worker on top of the glass. */
   readonly labelsInGlass: boolean;
-  /** A progressive blur band: drawn as that, not as glass. */
-  readonly blur?: EdgeBlur;
 }
 
 // ---------------------------------------------------------------------------------------------
