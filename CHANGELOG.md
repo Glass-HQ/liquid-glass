@@ -30,6 +30,11 @@ Chrome, Safari, Firefox and Electron, and moves at the display's rate, up to 120
   `backdrop-filter` layers, each blurring twice as much and masked to a shorter eased reach, so
   it stays in step with scrolling and takes the colour of what passes under it. It needs no
   `GlassScene`.
+- `preloadGlassEngine()` loads the engine, and starts its renderer on its WebGL context and
+  shaders, before any scene needs them. A scene that mounts once the engine is there draws its
+  surfaces in the same commit, and its first frame is drawn at once rather than on the next one.
+- `scene.drawn()` resolves once every visible surface's glass is on screen and settled, so an app
+  can keep a window hidden until its first frame shows its glass.
 - Glass far apart no longer repaints or frosts the page between it. A bar at the top and one at
   the bottom of a long page each keep their own part of the backdrop.
 - The texture atlas starts small, grows as it fills, and gives pages back once content that

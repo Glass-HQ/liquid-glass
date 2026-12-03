@@ -45,6 +45,12 @@ export function App() {
 the glass itself. Glass refracts what is inside the scene's root element, so put it high in the
 tree. `useGlassScene()` returns the scene once its engine has loaded (null before).
 
+The engine loads when the first scene mounts. `preloadGlassEngine()` starts loading it, and starts
+its renderer's worker on its WebGL context and shaders, earlier, such as as the app starts; a
+scene mounting once it's there draws its surfaces in the same commit. `scene.drawn()` resolves
+once every visible surface's glass is on screen and settled, so an app that keeps its window
+hidden until its first frame is complete (a desktop app) can show it with its glass.
+
 ### Vanilla
 
 ```ts
@@ -252,7 +258,9 @@ while moving), `input.sample`, `input.unique`, and the worker's `worker.present`
 `worker.underlay`, `worker.frost`, `worker.glass`, `worker.copy`, `worker.commit` (time the
 browser spends presenting placeholders after a frame), `worker.partial` and `worker.kpx`
 (placeholders redrawn only in part, and thousands of pixels redrawn: counts). Boot marks
-(`liquid-glass:scene`, `liquid-glass:engine`) are `performance.mark`s.
+(`liquid-glass:scene`, `liquid-glass:engine`, `liquid-glass:worker`, `liquid-glass:first-capture`,
+`liquid-glass:first-present`, `liquid-glass:first-reading` and `liquid-glass:drawn`) are
+`performance.mark`s.
 
 ## Browser support
 

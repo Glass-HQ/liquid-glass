@@ -62,6 +62,8 @@ export interface PacerOptions {
 
 export interface Pacer {
   wake(): void;
+  /** Draw now, without waiting for the next frame: the first frame of a scene that just started. */
+  drawNow(): void;
   /** Keep the boost running regardless of motion (a finger is down). */
   pin(pinned: boolean): void;
   readonly running: boolean;
@@ -192,6 +194,14 @@ export function createPacer(options: PacerOptions): Pacer {
   const pacer: Pacer = {
     get running() {
       return running;
+    },
+    drawNow() {
+      if (destroyed || document.visibilityState === "hidden") return;
+      if (frame) cancelAnimationFrame(frame);
+      activeAt = performance.now();
+      startVsync();
+      running = true;
+      tick();
     },
     wake() {
       if (destroyed || document.visibilityState === "hidden") return;

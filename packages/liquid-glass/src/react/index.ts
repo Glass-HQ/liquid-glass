@@ -1,4 +1,4 @@
-export { GlassScene } from "./scene";
+export { GlassScene, preloadGlassEngine } from "./scene";
 export type { GlassSceneProps } from "./scene";
 export { GlassSurface } from "./surface";
 export type { GlassSurfaceProps, GlassSurfaceOwnProps } from "./surface";

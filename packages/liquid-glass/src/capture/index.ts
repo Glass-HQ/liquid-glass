@@ -86,6 +86,11 @@ export interface Capture {
   addSource(element: HTMLCanvasElement | HTMLVideoElement): () => void;
   /** The scroller `element` is, by id, once the capture has seen it; else null. */
   scrollerOf(element: Element): number | null;
+  /**
+   * Whether everything under glass has been captured and sent: the root has been walked, nothing
+   * is waiting to be captured before the next frame and no image or icon is still decoding.
+   */
+  settled(): boolean;
   destroy(): void;
 }
 
@@ -759,6 +764,7 @@ export function createCapture(
     flush,
     addSource: (element) => sources.add(element),
     scrollerOf: (element) => frames.scrollerFor(element)?.id ?? null,
+    settled: () => walker.records.has(root) && forced.size === 0 && !store.busy,
     destroy() {
       if (destroyed) return;
       destroyed = true;

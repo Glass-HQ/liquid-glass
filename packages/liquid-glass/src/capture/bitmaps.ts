@@ -29,6 +29,8 @@ export class BitmapStore {
   /** Bitmap ids the worker has received. */
   private readonly sent = new Set<number>();
   private disposed = false;
+  /** Bitmaps being produced (an image decoding, an icon rasterising). */
+  private producing = 0;
 
   constructor(private readonly onReady: (resource: Resource) => void) {}
 
@@ -66,8 +68,10 @@ export class BitmapStore {
   /** A resource produced later; items drawing it wait until it is ready. */
   putAsync(key: string, produce: () => Promise<ImageBitmap | null>): Resource {
     const resource = this.create(key, false, true);
+    this.producing += 1;
     produce().then(
       (image) => {
+        this.producing -= 1;
         if (!image) return this.fail(resource);
         if (this.disposed || this.byKey.get(key) !== resource) {
           image.close();
@@ -76,9 +80,17 @@ export class BitmapStore {
         this.ready(resource, image);
         this.onReady(resource);
       },
-      () => this.fail(resource),
+      () => {
+        this.producing -= 1;
+        this.fail(resource);
+      },
     );
     return resource;
+  }
+
+  /** Whether any bitmap is still being produced, so what's captured isn't all drawn yet. */
+  get busy(): boolean {
+    return this.producing > 0;
   }
 
   /** A resource owned by its creator (a live source): never shared, never freed by refs. */

@@ -200,6 +200,15 @@ export interface GlassScene {
   invalidate(element?: Element): void;
   /** Draw a frame soon (something changed that the scene can't see). */
   requestFrame(): void;
+  /**
+   * Resolves once every visible surface's glass is on screen and settled: the engine has loaded,
+   * the capture holds everything under glass, adaptive glass has heard what is behind it, nothing
+   * is moving, and the frame showing all of that has been presented. Resolves at once when glass
+   * is unavailable (surfaces show their fallback) or the scene is gone. An app can keep its window
+   * hidden until then, so the glass is there in its first frame; glass that keeps moving (a CSS
+   * animation under it) never settles, so wait for it with a limit.
+   */
+  drawn(): Promise<void>;
   configure(options: Omit<GlassSceneOptions, "root">): void;
   /**
    * Lay an invisible endless scroller over `host` that reports touch drags at the display's
@@ -436,6 +445,18 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
   let lastScrollAt = -Infinity;
   let lastScroll: Float32Array = new Float32Array(0);
 
+  /** Waiting on `drawn()`, and the settled frame that releases them once it's presented. */
+  const drawnWaiters: (() => void)[] = [];
+  let drawnFrame = 0;
+  let presentedFrame = 0;
+  const releaseDrawn = () => {
+    drawnFrame = 0;
+    if (!destroyed && !error) telemetry.mark("liquid-glass:drawn");
+    // The worker says a frame is presented before the browser commits it; one more frame is.
+    const waiters = drawnWaiters.splice(0);
+    if (waiters.length) requestAnimationFrame(() => waiters.forEach((resolve) => resolve()));
+  };
+
   // ------------------------------------------------------------------------------------------
   // Worker, capture, loop
   // ------------------------------------------------------------------------------------------
@@ -488,6 +509,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     });
     unsubscribePresented = client.onPresented(onPresented);
     unsubscribeBackdrop = client.onBackdrop((readings) => {
+      telemetry.mark("liquid-glass:first-reading");
       let changed = false;
       const heard = new Set<SurfaceRecord>();
       for (const reading of readings) {
@@ -536,7 +558,9 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     dirty = true;
     measureAll = true;
     ranksDirty = true;
-    pacer.wake();
+    // The first frame is drawn at once: the page is laid out already, and waiting for the next
+    // display frame would only show the glass a frame later.
+    pacer.drawNow();
   };
 
   Promise.all([import("../render/client"), import("../capture")]).then(
@@ -611,9 +635,28 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       } else waiting = true;
     }
     if (waiting) geometryPoll = requestAnimationFrame(pollGeometry);
+    else if (drawnFrame !== 0 && presentedFrame >= drawnFrame) releaseDrawn();
+  };
+
+  /**
+   * Whether the frame just posted shows everything as it is, with nothing left to settle: the
+   * capture holds the page as it is now, adaptive glass has heard what's behind it, and nothing is
+   * moving. A redraw asked for meanwhile doesn't count against it; it may change nothing visible.
+   */
+  const settledNow = (): boolean => {
+    if (!client || !capture || moving || activity.active || !capture.settled()) return false;
+    // A canvas waiting to take a new size or place still changes on screen.
+    for (const record of surfaces.values()) if (record.pendingGeometry) return false;
+    for (const record of surfaces.values())
+      if (record.visible && adaptsOf(record) && record.adapt.shown === null) return false;
+    return true;
   };
 
   function onPresented(presented: number) {
+    telemetry.mark("liquid-glass:first-present");
+    presentedFrame = presented;
+    // Canvases resized by this frame take their new box once it reaches them (see pollGeometry).
+    if (drawnFrame !== 0 && presented >= drawnFrame && !geometryPoll) releaseDrawn();
     for (const record of surfaces.values()) {
       if (record.labelsShown || !record.options.labelsInGlass || record.labelsFrom === 0) continue;
       if (presented >= record.labelsFrom) {
@@ -944,6 +987,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
 
     restartCaptureIfBackdropChanged();
     capture.flush();
+    telemetry.mark("liquid-glass:first-capture");
     const scroll = capture.scrollDeltas();
     lastScroll = scroll;
 
@@ -1079,6 +1123,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     for (const write of writes.splice(0)) write();
     // Highlights still easing towards the light keep frames coming.
     if (lightTurning) moving = true;
+    if (drawnWaiters.length && settledNow()) drawnFrame = sequence;
     return true;
   };
 
@@ -1101,6 +1146,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     pacer.destroy();
     capture?.destroy();
     for (const record of surfaces.values()) fallback(record);
+    releaseDrawn();
   }
 
   // ------------------------------------------------------------------------------------------
@@ -1338,6 +1384,15 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       dirty = true;
       pacer.wake();
     },
+    drawn() {
+      if (destroyed || error) return Promise.resolve();
+      return new Promise<void>((resolve) => {
+        drawnWaiters.push(resolve);
+        // Already settled and on screen: nothing more will be drawn, so release now.
+        if (sequence > 0 && presentedFrame >= sequence && settledNow()) releaseDrawn();
+        else scene.requestFrame();
+      });
+    },
     configure(next) {
       if (next.material !== undefined) material = next.material;
       if ("tintAmount" in next) tintAmount = next.tintAmount;
@@ -1373,6 +1428,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     destroy() {
       if (destroyed) return;
       destroyed = true;
+      releaseDrawn();
       // Removing the current entry while iterating a Map is safe.
       for (const record of surfaces.values()) record.handle.remove();
       pacer.destroy();

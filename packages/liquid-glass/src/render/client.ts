@@ -6,7 +6,56 @@ import type {
   WorkerMessage,
 } from "../protocol";
 import type { Telemetry } from "../scene/telemetry";
+import { isAppleTouchDevice } from "../scene/ios/detect";
 import RenderWorker from "./worker.ts?worker&inline";
+
+const supported = (): boolean =>
+  typeof Worker !== "undefined" &&
+  typeof OffscreenCanvas !== "undefined" &&
+  typeof HTMLCanvasElement !== "undefined" &&
+  "transferControlToOffscreen" in HTMLCanvasElement.prototype;
+
+/**
+ * A worker started before any scene needed it, so its GL context and shaders are ready by the
+ * time the first scene arrives. It's kept with what it said before then: a failure to start.
+ */
+let warm: { worker: Worker; desynchronized: boolean; failure: string | null } | null = null;
+
+/** Marks, once per page, when the first renderer was ready to draw. */
+let readyMarked = false;
+const markReady = () => {
+  if (readyMarked) return;
+  readyMarked = true;
+  performance.mark("liquid-glass:worker");
+};
+
+/**
+ * Starts the render worker now: creating its WebGL2 context and compiling its shaders takes a
+ * while, and needs nothing from the page. The next render client adopts it.
+ */
+export function warmRenderWorker(): void {
+  if (warm || !supported()) return;
+  // As the scene starts its client (see scene.ts).
+  const desynchronized = isAppleTouchDevice();
+  try {
+    const worker = new RenderWorker({ name: "liquid-glass" });
+    const started = { worker, desynchronized, failure: null as string | null };
+    worker.addEventListener("message", (event: MessageEvent<WorkerMessage>) => {
+      if (event.data.type === "error") started.failure = event.data.message;
+      if (event.data.type === "ready") markReady();
+    });
+    worker.addEventListener("error", (event) => {
+      event.preventDefault();
+      started.failure = event.message || "The glass worker failed to start";
+    });
+    // Telemetry is always collected (see createRenderClient).
+    const start: PageMessage = { type: "start", desynchronized, telemetry: true };
+    worker.postMessage(start, []);
+    warm = started;
+  } catch {
+    // The render client tries again, and reports what fails.
+  }
+}
 
 export interface RenderClient {
   attach(surface: number, canvas: HTMLCanvasElement): void;
@@ -57,13 +106,7 @@ export function createRenderClient(options: {
     return true;
   };
 
-  const supported =
-    typeof Worker !== "undefined" &&
-    typeof OffscreenCanvas !== "undefined" &&
-    typeof HTMLCanvasElement !== "undefined" &&
-    "transferControlToOffscreen" in HTMLCanvasElement.prototype;
-
-  if (!supported) {
+  if (!supported()) {
     // Reported after this call returns, so the caller has its handlers in place.
     queueMicrotask(() =>
       fail(
@@ -72,8 +115,12 @@ export function createRenderClient(options: {
     );
   } else {
     try {
-      const created = new RenderWorker({ name: "liquid-glass" });
+      // A worker already warming up is taken over; it was started the same way.
+      const adopted = warm?.desynchronized === options.desynchronized ? warm : null;
+      if (adopted) warm = null;
+      const created = adopted?.worker ?? new RenderWorker({ name: "liquid-glass" });
       worker = created;
+      if (adopted?.failure) queueMicrotask(() => fail(adopted.failure ?? ""));
       created.addEventListener("message", (event: MessageEvent<WorkerMessage>) => {
         const message = event.data;
         switch (message.type) {
@@ -94,6 +141,7 @@ export function createRenderClient(options: {
             fail(message.message);
             return;
           case "ready":
+            markReady();
             return;
         }
       });
@@ -103,7 +151,8 @@ export function createRenderClient(options: {
       });
       // Telemetry is always collected; the page drops it while its telemetry is off, so turning
       // it on later needs no message.
-      post({ type: "start", desynchronized: options.desynchronized, telemetry: true });
+      if (!adopted)
+        post({ type: "start", desynchronized: options.desynchronized, telemetry: true });
     } catch (error) {
       queueMicrotask(() => fail(error instanceof Error ? error.message : String(error)));
     }
