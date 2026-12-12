@@ -325,9 +325,38 @@ a {
 
 /* Gradients */
 
-.progressive-scroller {
+.progressive-stage + .progressive-stage {
+  margin-top: 16px;
+}
+
+.progressive-frame {
+  height: 100%;
+}
+
+/* Stands for a see-through window: blurs inside it can't see the photo behind. */
+.progressive-window {
   position: absolute;
-  inset: 0;
+  inset: 16px;
+  will-change: opacity;
+}
+
+.progressive-pane {
+  height: 100%;
+  border-radius: 14px;
+  overflow: hidden;
+  background: rgb(255 255 255 / 60%);
+}
+
+[data-theme="dark"] .progressive-pane {
+  background: rgb(4 4 8 / 60%);
+}
+
+.progressive-ink {
+  margin: 0 0 28px;
+  color: CanvasText;
+}
+
+.progressive-scroller {
   overflow-y: auto;
   padding: 120px 32px;
 }

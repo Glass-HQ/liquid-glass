@@ -24,11 +24,12 @@ Chrome, Safari, Firefox and Electron, and moves at the display's rate, up to 120
   It changes calmly: only when the change would show, after the content has called for it for a
   moment, and with a half-second fade of the glass, its dimming and its labels, never a cut.
   Glass sitting close together (a bar and the buttons beside it) adapts as one group.
-- `GlassProgressiveBlur`: put beside a scroller (or with `page`, over the window's edges), it
-  blurs what lies under the edges given (`top`, `right`, `bottom`, `left`, in px or any CSS
-  length) more and more towards the edge, up to `max` (64 px). The browser draws it: five
-  `backdrop-filter` layers, each blurring twice as much and masked to a shorter eased reach, so
-  it stays in step with scrolling and takes the colour of what passes under it. It needs no
+- `GlassProgressiveBlur`: wrap a scroller in it (or use `page`, for the window's edges), and what
+  scrolls blurs more and more towards the edges given (`top`, `right`, `bottom`, `left`, in px or
+  any CSS length), up to `max` (64 px). The browser draws it: five `backdrop-filter` layers, each
+  blurring twice as much and masked to a shorter eased reach, so it stays in step with scrolling.
+  The layers see only what is inside it, never the surface behind, so a see-through surface keeps
+  its tint up to the edge and nothing shows until something scrolls under it. It needs no
   `GlassScene`.
 - `preloadGlassEngine()` loads the engine, and starts its renderer on its WebGL context and
   shaders, before any scene needs them. A scene that mounts once the engine is there draws its
@@ -49,10 +50,10 @@ Chrome, Safari, Firefox and Electron, and moves at the display's rate, up to 120
 
 ### Breaking changes
 
-- `GlassProgressiveBlur` is rebuilt from scratch (see above): it no longer lays a blur over
-  whatever is behind it, but stands beside a scroller and blurs that scroller's content. `edge`
-  and `tint` are gone, replaced by the `top`, `right`, `bottom` and `left` band sizes; `max`
-  defaults to 12 px. `GlassBlurEdges`, `progressiveBlurMask` and `replace` are gone.
+- `GlassProgressiveBlur` is rebuilt from scratch (see above): it wraps the scroller it softens
+  instead of lying over or beside it. `edge`, `tint` and `scroller` are gone, replaced by the
+  `top`, `right`, `bottom` and `left` band sizes and the children; `max` defaults to 64 px.
+  `GlassBlurEdges`, `progressiveBlurMask` and `replace` are gone.
 
 - `GlassTabBar` takes iOS 26's measures and owns them: a 58 px bar of regular glass, 28 px icons
   and 10 px labels that app styles can't override (tune them with `--lg-tab-width`,

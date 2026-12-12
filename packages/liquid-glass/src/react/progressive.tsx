@@ -1,12 +1,11 @@
-import { useLayoutEffect, useState, type ComponentPropsWithRef, type CSSProperties } from "react";
-import { useMergedRef } from "./hooks";
+import type { ComponentPropsWithRef, CSSProperties } from "react";
 
 /** A band's size: CSS px, or any CSS length (`"calc(96px + env(safe-area-inset-top))"`). */
 export type BlurSize = number | string;
 
 type Side = "top" | "right" | "bottom" | "left";
 
-export interface GlassProgressiveBlurProps extends Omit<ComponentPropsWithRef<"div">, "children"> {
+export interface GlassProgressiveBlurProps extends ComponentPropsWithRef<"div"> {
   /** Height of the blurred band along the top edge. 0 (the default): none. */
   top?: BlurSize;
   /** Width of the band along the right edge. */
@@ -18,13 +17,9 @@ export interface GlassProgressiveBlurProps extends Omit<ComponentPropsWithRef<"d
   /** The strongest blur, at the very edge, CSS px. Default: 64. */
   max?: number;
   /**
-   * The scroller to blur the edges of. Default: the outermost scroller beside this element, in
-   * the same parent.
-   */
-  scroller?: HTMLElement | null;
-  /**
    * Blur the window's edges, for a page that scrolls as a document (under a fixed header or tab
-   * bar): the bands are fixed to the viewport. `className` goes on each band. Default: false.
+   * bar): the bands are fixed to the viewport, over an opaque page. It takes no children, and
+   * `className` goes on each band. Default: false.
    */
   page?: boolean;
 }
@@ -125,36 +120,79 @@ function Band(props: {
   );
 }
 
-const scrolls = (value: string): boolean =>
-  value === "auto" || value === "scroll" || value === "overlay";
-
-/** The outermost scroller under `parent`, besides `except`, breadth first and a few levels deep. */
-function findScroller(parent: Element, except: Element): HTMLElement | null {
-  let level: Element[] = [...parent.children].filter((child) => child !== except);
-  for (let depth = 0; depth < 8 && level.length; depth += 1) {
-    const next: Element[] = [];
-    for (const element of level) {
-      if (!(element instanceof HTMLElement)) continue;
-      const style = getComputedStyle(element);
-      if (scrolls(style.overflowY) || scrolls(style.overflowX)) return element;
-      next.push(...element.children);
-    }
-    level = next;
-  }
-  return null;
-}
+/** A fade along a band, as shares of it from its edge: gone by the first, whole by the second. */
+type Fade = Readonly<{ gone: number; whole: number }>;
 
 /**
- * A progressive blur: what lies under the edges given (`top`, `right`, `bottom`, `left`) is
- * blurred more and more towards the edge, up to `max`, the way content softens under a toolbar.
+ * The content fades out beneath its blurred copy, which takes over from it, so nothing sharp
+ * shows through where the blur is strong.
+ */
+const CONTENT: Fade = { gone: 0.1, whole: 0.85 };
+/**
+ * Then the blurred copy dissolves too, before the edge: cut off there at full strength, it would
+ * end in a straight line.
+ */
+const EDGE: Fade = { gone: 0, whole: 0.5 };
+
+/** Where something shows along one axis, or null when neither of its ends has a band. */
+const along = (
+  start: BlurSize,
+  end: BlurSize,
+  towards: "bottom" | "right",
+  { gone, whole }: Fade,
+): string | null => {
+  if (!present(start) && !present(end)) return null;
+  const stops = (size: string) =>
+    EASE.map(([alpha, at]) => {
+      const share = gone + at * (whole - gone);
+      return [+(1 - alpha).toFixed(3), `${size} * ${+share.toFixed(4)}`] as const;
+    });
+  const list = [
+    ...(present(start) ? stops(css(start)).map(([a, at]) => `rgba(0,0,0,${a}) calc(${at})`) : []),
+    ...(present(end)
+      ? stops(css(end))
+          .reverse()
+          .map(([a, at]) => `rgba(0,0,0,${a}) calc(100% - ${at})`)
+      : []),
+  ];
+  return `linear-gradient(to ${towards}, ${list.join(", ")})`;
+};
+
+/** A mask that fades something out along every band. */
+const fadeOut = (
+  { top, right, bottom, left }: Readonly<Record<Side, BlurSize>>,
+  by: Fade,
+): CSSProperties => {
+  const images = [along(top, bottom, "bottom", by), along(left, right, "right", by)].filter(
+    (image) => image !== null,
+  );
+  if (images.length === 0) return {};
+  const image = images.join(", ");
+  return {
+    maskImage: image,
+    WebkitMaskImage: image,
+    maskComposite: "intersect",
+    WebkitMaskComposite: "source-in",
+  };
+};
+
+/**
+ * A progressive blur: what scrolls inside it is blurred more and more towards the edges given
+ * (`top`, `right`, `bottom`, `left`), up to `max`, the way content softens under a toolbar.
+ *
+ * Wrap the scroller in it, and size it as the scroller was: the scroller fills it. Or use `page`,
+ * without children, for a page that scrolls as a document. Needs no `GlassScene`.
  *
  * Drawn by the browser itself: each band is a stack of `backdrop-filter` layers, each blurring
- * twice as much as the one before and masked to a shorter, eased reach from the edge. The
- * browser blurs whatever is behind them as it paints, so the blur is always in step with
- * scrolling and picks up the colour of what passes under it. Needs no `GlassScene`.
+ * twice as much as the one before and masked to a shorter, eased reach from the edge, so the blur
+ * is always in step with scrolling.
  *
- * Put it beside a scroller, in the same parent, and it lies over the scroller's edges; or use
- * `page` for a page that scrolls as a document.
+ * A `backdrop-filter` paints its blurred copy over what it blurs, never in place of it. Over a
+ * see-through surface that adds the surface's own tint again with every layer, until it's a solid
+ * bar. So this element is the layers' backdrop root, which its mask makes it: they see only what
+ * scrolls in it, not the surface behind it, and where nothing has scrolled under an edge there is
+ * nothing to draw. Keep the surface's background outside: on an ancestor, not on this element or
+ * the scroller.
  */
 export function GlassProgressiveBlur({
   top = 0,
@@ -163,58 +201,17 @@ export function GlassProgressiveBlur({
   left = 0,
   max = 64,
   page = false,
-  scroller: given = null,
-  ref,
   className,
   style,
+  children,
   ...props
 }: GlassProgressiveBlurProps) {
-  const [root, setRoot] = useState<HTMLDivElement | null>(null);
-  const [found, setFound] = useState<HTMLElement | null>(null);
-  const rootRef = useMergedRef<HTMLDivElement>(setRoot, ref);
-  const scroller = page ? null : (given ?? found);
   const sides: [Side, BlurSize][] = [
     ["top", top],
     ["right", right],
     ["bottom", bottom],
     ["left", left],
   ];
-
-  // The scroller beside this element, looked for again only once it has left.
-  useLayoutEffect(() => {
-    const parent = root?.parentElement;
-    if (page || given || !root || !parent) return;
-    let current: HTMLElement | null = null;
-    const find = () => {
-      if (current?.isConnected && parent.contains(current)) return;
-      current = findScroller(parent, root);
-      setFound(current);
-    };
-    find();
-    const observer = new MutationObserver(find);
-    observer.observe(parent, { childList: true, subtree: true });
-    return () => observer.disconnect();
-  }, [root, page, given]);
-
-  // Over the scroller's box, wherever it sits in the parent.
-  useLayoutEffect(() => {
-    if (!root || !scroller) return;
-    const place = () => {
-      const container = root.offsetParent ?? document.documentElement;
-      const outer = container.getBoundingClientRect();
-      const inner = scroller.getBoundingClientRect();
-      root.style.left = `${inner.left - outer.left - container.clientLeft + container.scrollLeft}px`;
-      root.style.top = `${inner.top - outer.top - container.clientTop + container.scrollTop}px`;
-      root.style.width = `${scroller.clientWidth}px`;
-      root.style.height = `${scroller.clientHeight}px`;
-    };
-    place();
-    const observer = new ResizeObserver(place);
-    observer.observe(scroller);
-    if (root.parentElement) observer.observe(root.parentElement);
-    return () => observer.disconnect();
-  }, [root, scroller]);
-
   const bands = sides.map(([side, size]) =>
     present(size) ? (
       <Band
@@ -228,16 +225,32 @@ export function GlassProgressiveBlur({
     ) : null,
   );
   if (page) return <>{bands}</>;
+  const sizes = { top, right, bottom, left };
   return (
     <div
       data-lg-progressive=""
-      aria-hidden="true"
       {...props}
-      ref={rootRef}
       className={className}
-      style={{ position: "absolute", pointerEvents: "none", ...style }}
+      style={{
+        position: "relative",
+        minHeight: 0,
+        minWidth: 0,
+        ...style,
+        ...fadeOut(sizes, EDGE),
+      }}
     >
-      {scroller ? bands : null}
+      <div
+        style={{
+          display: "grid",
+          gridTemplate: "minmax(0, 1fr) / minmax(0, 1fr)",
+          width: "100%",
+          height: "100%",
+          ...fadeOut(sizes, CONTENT),
+        }}
+      >
+        {children}
+      </div>
+      {bands}
     </div>
   );
 }
