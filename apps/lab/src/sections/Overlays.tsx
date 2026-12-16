@@ -1,4 +1,4 @@
-import { GlassHighlight, GlassSurface } from "@glass-sdk/liquid-glass/react";
+import { GlassHighlight, GlassSurface } from "@glass-hq/liquid-glass/react";
 import { useState } from "react";
 import { Section, Stage, Toggle } from "../lib/ui";
 

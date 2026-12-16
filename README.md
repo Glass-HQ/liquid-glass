@@ -5,11 +5,11 @@ renderer in a worker. The same pixels in Chrome, Safari, Firefox and Electron, a
 rate, up to 120 Hz on iPhone.
 
 ```sh
-npm install @glass-sdk/liquid-glass
+npm install @glass-hq/liquid-glass
 ```
 
 ```tsx
-import { GlassButton, GlassScene, GlassSurface } from "@glass-sdk/liquid-glass/react";
+import { GlassButton, GlassScene, GlassSurface } from "@glass-hq/liquid-glass/react";
 
 export function App() {
   return (

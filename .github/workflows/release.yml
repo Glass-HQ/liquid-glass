@@ -68,8 +68,8 @@ jobs:
           case "$VERSION" in *-*) dist_tag=next ;; *) dist_tag=latest ;; esac
           cd "$RUNNER_TEMP/packages"
           for tgz in *.tgz; do
-            if npm view "@glass-sdk/liquid-glass@$VERSION" version >/dev/null 2>&1; then
-              echo "@glass-sdk/liquid-glass@$VERSION is already on npm, skipping."
+            if npm view "@glass-hq/liquid-glass@$VERSION" version >/dev/null 2>&1; then
+              echo "@glass-hq/liquid-glass@$VERSION is already on npm, skipping."
             elif [ "$DRY_RUN" = true ]; then
               npm publish "$tgz" --access public --tag "$dist_tag" --dry-run
             else

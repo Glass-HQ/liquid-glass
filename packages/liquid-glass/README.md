@@ -1,4 +1,4 @@
-# @glass-sdk/liquid-glass
+# @glass-hq/liquid-glass
 
 Liquid Glass for the web: refraction, frost, rim light and springy motion, drawn by one WebGL2
 renderer in a worker. The same pixels in Chromium, Electron, WebKit and Gecko, and frames
@@ -11,11 +11,11 @@ over it. Everything a person reads or clicks stays real DOM; the glass is a canv
 ## Install
 
 ```sh
-npm install @glass-sdk/liquid-glass
+npm install @glass-hq/liquid-glass
 # or: bun add / pnpm add / yarn add
 ```
 
-React 19 is an optional peer dependency (only for `@glass-sdk/liquid-glass/react`). No bundler
+React 19 is an optional peer dependency (only for `@glass-hq/liquid-glass/react`). No bundler
 setup is needed: the worker ships inlined.
 
 Importing the React entry costs about 10 KB gzip. The engine (scene and motion, then the capture
@@ -27,7 +27,7 @@ three chunks.
 ### React
 
 ```tsx
-import { GlassButton, GlassScene, GlassSurface } from "@glass-sdk/liquid-glass/react";
+import { GlassButton, GlassScene, GlassSurface } from "@glass-hq/liquid-glass/react";
 
 export function App() {
   return (
@@ -54,7 +54,7 @@ hidden until its first frame is complete (a desktop app) can show it with its gl
 ### Vanilla
 
 ```ts
-import { createGlassScene } from "@glass-sdk/liquid-glass";
+import { createGlassScene } from "@glass-hq/liquid-glass";
 
 const scene = createGlassScene({ root: document.body, appearance: "auto" });
 const surface = scene.addSurface(document.querySelector(".toolbar")!, {

@@ -10,7 +10,7 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@glass-sdk/liquid-glass": "workspace:*",
+    "@glass-hq/liquid-glass": "workspace:*",
     "react": "catalog:",
     "react-dom": "catalog:"
   },

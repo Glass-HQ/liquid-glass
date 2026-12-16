@@ -1,4 +1,4 @@
-import { useGlassScene } from "@glass-sdk/liquid-glass/react";
+import { useGlassScene } from "@glass-hq/liquid-glass/react";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 

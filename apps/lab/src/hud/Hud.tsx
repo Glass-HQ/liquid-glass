@@ -1,5 +1,5 @@
-import type { TelemetryReport } from "@glass-sdk/liquid-glass";
-import { useGlassScene } from "@glass-sdk/liquid-glass/react";
+import type { TelemetryReport } from "@glass-hq/liquid-glass";
+import { useGlassScene } from "@glass-hq/liquid-glass/react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 

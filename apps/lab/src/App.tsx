@@ -7,7 +7,7 @@ import {
   GlassMenuSubmenuTrigger,
   GlassMenuTrigger,
   GlassScene,
-} from "@glass-sdk/liquid-glass/react";
+} from "@glass-hq/liquid-glass/react";
 import { useEffect, useLayoutEffect, useState } from "react";
 import { Hud } from "./hud/Hud";
 import { Problems } from "./hud/Problems";

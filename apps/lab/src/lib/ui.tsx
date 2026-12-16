@@ -1,4 +1,4 @@
-import { GlassToolbar, GlassToolbarButton } from "@glass-sdk/liquid-glass/react";
+import { GlassToolbar, GlassToolbarButton } from "@glass-hq/liquid-glass/react";
 import type { CSSProperties, ReactNode } from "react";
 import { Photo } from "./content";
 

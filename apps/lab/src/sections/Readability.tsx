@@ -1,4 +1,4 @@
-import { GlassButton, GlassSurface, useGlassScene } from "@glass-sdk/liquid-glass/react";
+import { GlassButton, GlassSurface, useGlassScene } from "@glass-hq/liquid-glass/react";
 import { useEffect, useRef, useState } from "react";
 import { paragraphs, Photo } from "../lib/content";
 import { Options, Section, Stage } from "../lib/ui";

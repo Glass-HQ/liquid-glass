@@ -1,4 +1,4 @@
-import { GlassSurface } from "@glass-sdk/liquid-glass/react";
+import { GlassSurface } from "@glass-hq/liquid-glass/react";
 import { Section, Stage } from "../lib/ui";
 
 /** Emoji with joiners and text set right to left, under glass. */

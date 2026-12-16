@@ -5,7 +5,7 @@ import {
   GlassSlider,
   GlassSurface,
   GlassSwitch,
-} from "@glass-sdk/liquid-glass/react";
+} from "@glass-hq/liquid-glass/react";
 import { useEffect, useState } from "react";
 import { Section, Stage } from "../lib/ui";
 

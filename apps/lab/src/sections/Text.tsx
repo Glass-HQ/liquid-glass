@@ -3,7 +3,7 @@ import {
   GlassTabBar,
   useGlassScene,
   useGlassSurface,
-} from "@glass-sdk/liquid-glass/react";
+} from "@glass-hq/liquid-glass/react";
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { paragraphs, rtl } from "../lib/content";
 import { Section, Stage } from "../lib/ui";

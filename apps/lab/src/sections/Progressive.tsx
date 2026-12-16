@@ -1,4 +1,4 @@
-import { GlassProgressiveBlur } from "@glass-sdk/liquid-glass/react";
+import { GlassProgressiveBlur } from "@glass-hq/liquid-glass/react";
 import { Section, Stage } from "../lib/ui";
 
 const messages = [

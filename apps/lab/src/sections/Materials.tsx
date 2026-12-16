@@ -1,4 +1,4 @@
-import { GlassButton, GlassSurface } from "@glass-sdk/liquid-glass/react";
+import { GlassButton, GlassSurface } from "@glass-hq/liquid-glass/react";
 import { Section, Stage } from "../lib/ui";
 
 /** The two materials side by side over the same photo. */

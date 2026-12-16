@@ -1,4 +1,4 @@
-import { GlassSurface, useGlassScene } from "@glass-sdk/liquid-glass/react";
+import { GlassSurface, useGlassScene } from "@glass-hq/liquid-glass/react";
 import { useEffect, useRef, useState } from "react";
 import { BusyContent } from "../lib/content";
 import { setParam } from "../lib/flags";
