@@ -5,6 +5,8 @@
 
 import { overlaps } from "./css";
 import type { Box } from "./css";
+import { newId } from "./live";
+import type { Live } from "./live";
 import type { Glass, GlassItem, Item, Paint } from "./walk";
 import type { Layer, Placed, ToWorker } from "../protocol";
 import type { Space } from "./spaces";
@@ -29,30 +31,23 @@ const side = 256;
 /** Tiles nothing shows any more are kept for this many draws, for when they scroll back. */
 const keptFor = 30;
 
-let ids = 0;
-
 export class Tiles {
   readonly #post: (message: ToWorker, transfer?: Transferable[]) => void;
   readonly #tiles = new Map<string, Tile>();
-  readonly #live = new Map<Element, number>();
+  readonly #live: Live;
   #canvas: OffscreenCanvas | undefined;
   #context: Paint | undefined;
   #clock = 0;
   #pixelRatio = 1;
 
-  constructor(post: (message: ToWorker, transfer?: Transferable[]) => void) {
+  constructor(post: (message: ToWorker, transfer?: Transferable[]) => void, live: Live) {
     this.#post = post;
+    this.#live = live;
   }
 
   /** The renderer lost its pictures. */
   reset(): void {
     this.#tiles.clear();
-  }
-
-  idOf(element: Element): number {
-    let id = this.#live.get(element);
-    if (!id) this.#live.set(element, (id = ++ids));
-    return id;
   }
 
   /** Lists the page as layers, drawing the tiles that are new. `place` numbers the spaces. */
@@ -72,7 +67,7 @@ export class Tiles {
       }
       const [first] = group.items as [Item];
       const images = first.live
-        ? [{ id: this.idOf(first.live), ...first.box, inset: 0 }]
+        ? [{ id: this.#live.idOf(first.live), ...first.box, inset: 0 }]
         : first.frost
           ? [{ id: 0, ...first.box, inset: 0 }]
           : this.#tile(group);
@@ -141,7 +136,7 @@ export class Tiles {
         : `${cell} ${density} ${inside.map(hashOf).join(" ")}`;
       let tile = this.#tiles.get(key);
       if (!tile) {
-        tile = { id: ++ids, used: 0 };
+        tile = { id: newId(), used: 0 };
         this.#tiles.set(key, tile);
         const image = this.#draw(inside, box, density, flat ? 1 : Math.round(side * density));
         this.#post({ type: "image", id: tile.id, image, drawn: true }, [image]);

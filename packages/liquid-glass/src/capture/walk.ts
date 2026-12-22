@@ -22,6 +22,7 @@ import {
 } from "./css";
 import type { Box, Radii } from "./css";
 import { isGradient, paintGradient } from "./gradient";
+import type { LiveElement } from "./live";
 import { drawing, fitted, picture, pictureOf } from "./pictures";
 import type { Space, SpaceMap } from "./spaces";
 import type { Frost } from "../protocol";
@@ -61,7 +62,7 @@ export interface Item extends Scope {
   /** Blurs what is under it, and paints nothing. */
   readonly frost?: Frost;
   /** Shown straight from the element, every frame. */
-  readonly live?: HTMLVideoElement | HTMLCanvasElement;
+  readonly live?: LiveElement;
 }
 
 export interface GlassItem {
@@ -119,7 +120,7 @@ export class Walk {
   readonly #input: WalkInput;
   readonly #regions: readonly Box[];
   /** Whether something under glass moves by itself, and has to be shown every frame. */
-  readonly live: (HTMLVideoElement | HTMLCanvasElement)[] = [];
+  readonly live: LiveElement[] = [];
 
   readonly #top = new Set(document.querySelectorAll(":modal, :popover-open"));
 
@@ -712,7 +713,7 @@ export class Walk {
   }
 
   #live(
-    element: HTMLVideoElement | HTMLCanvasElement,
+    element: LiveElement,
     rect: Box,
     style: CSSStyleDeclaration,
     state: State,

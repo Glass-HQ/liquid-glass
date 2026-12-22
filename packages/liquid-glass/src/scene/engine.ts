@@ -3,6 +3,7 @@
  * moves, and hands the rest to the render worker. There is one per page.
  */
 
+import { Live } from "../capture/live";
 import { forgetDrawing, whenPicturesLoad } from "../capture/pictures";
 import { Space, SpaceMap } from "../capture/spaces";
 import { forgetFonts } from "../capture/text";
@@ -40,8 +41,12 @@ export class Engine {
   /** Holds the colour behind the page, for the browser to work out what a `var()` in it means. */
   readonly #behind = document.createElement("style");
   readonly #loop = new Loop((now, dt) => this.#step(now, dt));
-  #scratch: OffscreenCanvas | undefined;
-  readonly #tiles = new Tiles((message, transfer) => this.#post(message, transfer));
+  /** What plays under glass. */
+  readonly #live = new Live(
+    (message, transfer) => this.#post(message, transfer),
+    () => this.wake(),
+  );
+  readonly #tiles = new Tiles((message, transfer) => this.#post(message, transfer), this.#live);
   readonly #surfaces = new Map<Element, Surface>();
   readonly #tickers = new Set<Ticker>();
   /** What a lens treats differently from the rest of the page. */
@@ -55,7 +60,6 @@ export class Engine {
   #layers: Layer[] = [];
   #order: Space[] = [];
   #shown = "";
-  #live: (HTMLVideoElement | HTMLCanvasElement)[] = [];
   /** The surfaces in the frames the worker hasn't drawn yet. */
   readonly #pending: Surface[][] = [];
   #awakeUntil = 0;
@@ -99,6 +103,8 @@ export class Engine {
     this.#sizes.unobserve(surface.host);
     this.#post({ type: "remove", id: surface.id });
     surface.detach();
+    // Nothing draws any more, so nothing else would let go of the videos.
+    if (this.#surfaces.size === 0) this.#live.reset();
     this.invalidate();
   }
 
@@ -169,6 +175,7 @@ export class Engine {
       }
       case "lost":
         this.#tiles.reset();
+        this.#live.reset();
         this.invalidate();
         break;
       case "failed":
@@ -226,7 +233,7 @@ export class Engine {
         everywhere,
       );
     // Loading is told to the document, never to the window.
-    for (const event of ["load", "loadeddata"])
+    for (const event of ["load", "loadeddata", "emptied"])
       document.addEventListener(event, changed, everywhere);
     document.addEventListener("visibilitychange", changed);
     document.fonts.addEventListener("loadingdone", () => {
@@ -426,7 +433,7 @@ export class Engine {
     const spaces = new Float32Array(this.#order.length * spaceSize);
     for (const [index, { x, y, scaleX, scaleY, opacity }] of this.#order.entries())
       spaces.set([x, y, scaleX, scaleY, opacity], index * spaceSize);
-    this.#showLive();
+    this.#live.send();
     this.#pending.push(surfaces.filter(({ id }) => byId.has(id)));
     this.#post({
       type: "frame",
@@ -438,7 +445,7 @@ export class Engine {
     return (
       this.#tickers.size > 0 ||
       this.#animating ||
-      this.#live.length > 0 ||
+      this.#live.restless ||
       this.#dirty ||
       !settled ||
       now < this.#awakeUntil
@@ -459,7 +466,7 @@ export class Engine {
       backdrop: getComputedStyle(this.#behind).color,
     });
     const entries = walk.run();
-    this.#live = walk.live;
+    this.#live.watch(walk.live);
     this.#order = [];
     const places = new Map<Space, number>();
     this.#layers = this.#tiles.layers(
@@ -475,31 +482,6 @@ export class Engine {
       },
       pixelRatio,
     );
-  }
-
-  /** A `VideoFrame` of a canvas would do, but Safari reads it back from the GPU first. */
-  #copy(element: HTMLCanvasElement): ImageBitmap {
-    const { width, height } = element;
-    const canvas = (this.#scratch ??= new OffscreenCanvas(1, 1));
-    canvas.width = width;
-    canvas.height = height;
-    canvas.getContext("2d")!.drawImage(element, 0, 0);
-    return canvas.transferToImageBitmap();
-  }
-
-  /** Sends what videos and canvases under glass show now. */
-  #showLive(): void {
-    for (const element of this.#live) {
-      // Ready to play comes before there is a first picture.
-      if (
-        element instanceof HTMLVideoElement &&
-        element.getVideoPlaybackQuality().totalVideoFrames === 0
-      )
-        continue;
-      const drawn = element instanceof HTMLCanvasElement;
-      const image = drawn ? this.#copy(element) : new VideoFrame(element, { timestamp: 0 });
-      this.#post({ type: "image", id: this.#tiles.idOf(element), image, drawn }, [image]);
-    }
   }
 }
 

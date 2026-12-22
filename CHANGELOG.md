@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.1
+
+- Glass no longer stops for good when a video starts, changes source or closes under it. It threw
+  "Failed to construct 'VideoFrame': Invalid source state".
+- A video that is paused costs nothing, and one that plays is copied once for each of its pictures,
+  no longer for each frame of the screen.
+
 ## 0.1.0
 
 Written from the start, from Apple's own numbers: the optics of every size of glass, light and dark,
