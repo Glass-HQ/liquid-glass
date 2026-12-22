@@ -8,6 +8,8 @@ import type { Surface } from "../scene/surface";
 import { boxOf } from "../scene/surface";
 import { Morph } from "./morph";
 import { Growing, Unfolding } from "./panel";
+import { glassOf, sourceOf } from "./pieces";
+import type { Source } from "./pieces";
 
 /** Which edge of its button a menu keeps to. `auto` goes by the side of the screen it is on. */
 export type MenuAlign = "auto" | "start" | "center" | "end";
@@ -62,27 +64,32 @@ export class MenuPresence {
     this.#from = from;
     const { host, surface, list } = this.#parts;
     const radius = cornerOf(host);
-    const box = this.#place(from);
     this.#morph?.remove();
     if (from instanceof HTMLElement) {
-      const parts = { surface, list, button: from, radius };
-      this.#morph = new Morph(this.#engine, parts, box, boxOf(from));
+      const source = sourceOf(this.#engine, from);
+      const box = this.#placeOver(from, source);
+      this.#morph = new Morph(this.#engine, { surface, list, source, radius }, box);
       this.#morph.open();
     } else {
+      const box = this.#placeAt(from);
       this.#growing = new Growing(this.#engine, surface, list, box, from, radius);
       this.#growing.open();
     }
   }
 
-  #place(from: HTMLElement | Point): Box {
+  #placeAt({ x, y }: Point): Box {
     const { host } = this.#parts;
     const { offsetWidth: width, offsetHeight: height } = host;
-    if (!(from instanceof HTMLElement)) {
-      this.side = 0;
-      return put(host, within(from.x + 2, width, innerWidth), within(from.y, height, innerHeight));
-    }
+    this.side = 0;
+    return put(host, within(x + 2, width, innerWidth), within(y, height, innerHeight));
+  }
+
+  #placeOver(from: HTMLElement, source: Source): Box {
+    const { host } = this.#parts;
+    const { offsetWidth: width, offsetHeight: height } = host;
     const button = boxOf(from);
-    const middle = button.x + button.width / 2;
+    const glass = glassOf(source);
+    const middle = glass.x + glass.width / 2;
     const rtl = readsLeft(from);
     const off = middle - innerWidth / 2;
     const dead = Math.max(innerWidth * 0.05, 2);
@@ -98,9 +105,15 @@ export class MenuPresence {
           : (this.#align === "end") === rtl
             ? 0
             : 1;
-    const x = button.x + (button.width - width) * this.side;
-    const down = button.y + button.height / 2 <= innerHeight / 2;
-    const y = down ? button.y : button.y + button.height - height;
+    const along = (box: Box, side: number) => box.x + (box.width - width) * side;
+    let x = along(glass, this.side);
+    if (glass.width > width && source.faces[0] !== from) {
+      // In the middle of its button, as far as the bar goes.
+      const wanted = along(button, this.#align === "auto" ? 0.5 : this.side);
+      x = Math.max(glass.x, Math.min(wanted, glass.x + glass.width - width));
+    }
+    const down = glass.y + glass.height / 2 <= innerHeight / 2;
+    const y = down ? glass.y : glass.y + glass.height - height;
     return put(host, within(x, width, innerWidth), within(y, height, innerHeight));
   }
 

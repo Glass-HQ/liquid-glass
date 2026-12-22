@@ -3,7 +3,9 @@
 import type { Box } from "../optics/area";
 import { at, mixRecipes, outset, recipeFor } from "../optics/recipe";
 import type { RecipeVector } from "../optics/recipe";
+import { length } from "../capture/css";
 import { parseColor } from "../capture/gradient";
+import type { Point } from "../motion/flex";
 
 export type Appearance = "light" | "dark" | "auto";
 export type Radius = number | "capsule" | readonly [number, number, number, number];
@@ -48,6 +50,27 @@ export function placeOf(element: HTMLElement): Place {
   const scaleX = scale(width, element.offsetWidth);
   const scaleY = scale(height, element.offsetHeight);
   return { x, y, width: width / scaleX, height: height / scaleY, scaleX, scaleY };
+}
+
+function shiftOf(element: HTMLElement, place: Place): Point {
+  const shift = { x: 0, y: 0 };
+  const whole = (value: number) => Number.isInteger(round(value * devicePixelRatio));
+  if (whole(place.x) && whole(place.y)) return shift;
+  for (let at: Element | null = element; at; at = at.parentElement) {
+    const { transform, translate } = getComputedStyle(at);
+    if (transform !== "none") {
+      const { e, f } = new DOMMatrixReadOnly(transform);
+      shift.x += e;
+      shift.y += f;
+    }
+    if (translate !== "none") {
+      const [x = "0px", y = "0px"] = translate.split(" ");
+      const { offsetWidth = 0, offsetHeight = 0 } = at as Partial<HTMLElement>;
+      shift.x += length(x, offsetWidth);
+      shift.y += length(y, offsetHeight);
+    }
+  }
+  return shift;
 }
 
 /** An element's corners as its styles have them. */
@@ -100,6 +123,15 @@ export interface Covered extends Box {
   readonly scrollY: number;
 }
 
+interface CanvasBox extends Box {
+  readonly pixelRatio: number;
+  /** From its element's corner: by layout, and what is left for a transform. */
+  readonly left: number;
+  readonly top: number;
+  readonly shiftX: number;
+  readonly shiftY: number;
+}
+
 export class Surface {
   readonly id = ++ids;
   readonly host: HTMLElement;
@@ -110,12 +142,12 @@ export class Surface {
   /** Draws something else than its element's box: a lens, a menu that is opening. */
   look: ((place: Place, surface: Surface) => Look | null) | undefined;
   glow: Glow | undefined;
+  /** The elements whose glass has turned into something else for now, such as a menu. */
+  readonly away = new Set<Element>();
   /** How dark it is, 0 to 1; between the two while it changes over. */
   darkness = 0;
   /** Follows what is behind it, if it is small and nothing says otherwise. */
   luma: number | undefined;
-  /** Its canvas shows something by now. */
-  shown = false;
   /** The part of the page that was drawn for it last. */
   covered: Covered | undefined;
   place: Place = { x: 0, y: 0, width: 0, height: 0, scaleX: 1, scaleY: 1 };
@@ -125,8 +157,12 @@ export class Surface {
   #scheme: "light" | "dark" = "light";
   readonly #listeners = new Set<() => void>();
   #radii: Radius = 0;
+  /** How far transforms move its element. Only known when that isn't on a whole pixel. */
+  #shift: Point = { x: 0, y: 0 };
   #tint: readonly number[] | undefined;
-  #style = "";
+  /** The canvas's box on the page, and the pixels it has; none while there is nothing to see. */
+  #canvasBox: CanvasBox | undefined;
+  #style: string | undefined = "";
   /** It lies over its element's content, as a lens does. */
   readonly #above: boolean;
   #warned = false;
@@ -168,6 +204,7 @@ export class Surface {
     }
     const { radius, tint, appearance = "auto" } = this.options;
     this.#radii = radius ?? radiusOf(this.host, style);
+    this.#shift = shiftOf(this.host, this.place);
     this.canvas.style.color = tint ?? "";
     this.#tint = tint ? parseColor(getComputedStyle(this.canvas).color) : undefined;
     // Its own style may already follow its tone.
@@ -243,6 +280,7 @@ export class Surface {
   looks(pixelRatio: number): Look | null {
     const { place } = this;
     if (this.look) return this.look(place, this);
+    if (this.away.has(this.host)) return null;
     const { width, height } = place;
     if (width < 1 || height < 1) return null;
     const recipe = this.recipe(Math.min(width, height), pixelRatio);
@@ -254,8 +292,11 @@ export class Surface {
     };
   }
 
-  /** Puts the canvas where its look is, on whole pixels of the display. */
-  position({ box }: Look, pixelRatio: number): Box {
+  /** Where the canvas goes for a look, on whole pixels of the display. `put` moves it there. */
+  position(look: Look | null, pixelRatio: number): Box | undefined {
+    this.#canvasBox = undefined;
+    if (!look || look.shapes.length === 0) return undefined;
+    const { box } = look;
     const { place, host } = this;
     const snap = (value: number) => Math.round(value * pixelRatio) / pixelRatio;
     const still = place.scaleX === 1 && place.scaleY === 1;
@@ -263,21 +304,41 @@ export class Surface {
     const y = still ? snap(place.y + box.y) - place.y : box.y;
     const width = Math.ceil(box.width * pixelRatio) / pixelRatio;
     const height = Math.ceil(box.height * pixelRatio) / pixelRatio;
-    const style = [x - host.clientLeft, y - host.clientTop, width, height, pixelRatio]
-      .map(round)
-      .join();
-    if (style !== this.#style) {
-      this.#style = style;
-      // As large as its picture, and made smaller: until a picture of a new size is there, the
-      // old one is cut off or falls short but doesn't stretch.
-      Object.assign(this.canvas.style, {
-        translate: `${round(x - host.clientLeft)}px ${round(y - host.clientTop)}px`,
-        width: `${Math.round(width * pixelRatio)}px`,
-        height: `${Math.round(height * pixelRatio)}px`,
-        scale: String(1 / pixelRatio),
-      });
-    }
+    // Browsers put a canvas on a whole pixel first and transform it after, so the fraction that
+    // its host has from transforms can only be taken out by one.
+    const laid = { x: place.x - this.#shift.x, y: place.y - this.#shift.y };
+    const left = snap(laid.x + box.x) - laid.x;
+    const top = snap(laid.y + box.y) - laid.y;
+    this.#canvasBox = {
+      x,
+      y,
+      width,
+      height,
+      pixelRatio,
+      left: left - host.clientLeft,
+      top: top - host.clientTop,
+      shiftX: x - left,
+      shiftY: y - top,
+    };
     return { x, y, width, height };
+  }
+
+  put(): void {
+    const box = this.#canvasBox;
+    const style = box && Object.values(box).map(round).join();
+    if (style === this.#style) return;
+    this.#style = style;
+    this.canvas.hidden = !box;
+    if (!box) return;
+    // As large as its picture, and made smaller: that way its sides are whole numbers.
+    Object.assign(this.canvas.style, {
+      left: `${round(box.left)}px`,
+      top: `${round(box.top)}px`,
+      translate: `${round(box.shiftX)}px ${round(box.shiftY)}px`,
+      width: `${Math.round(box.width * box.pixelRatio)}px`,
+      height: `${Math.round(box.height * box.pixelRatio)}px`,
+      scale: String(1 / box.pixelRatio),
+    });
   }
 
   detach(): void {

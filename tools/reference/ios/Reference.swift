@@ -51,7 +51,7 @@ final class Page: UIViewController {
     switch option("SCENE", "glass") {
     case "glass": glass()
     case "controls": controls()
-    case "bar": break
+    case "bar", "toolbar": break
     case let scene: fatalError("No scene called \(scene)")
     }
   }
@@ -130,6 +130,7 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
     case "web": window.rootViewController = web
     case "controls": window.rootViewController = tabs()
     case "bar": window.rootViewController = bar()
+    case "toolbar": window.rootViewController = toolbar()
     default: window.rootViewController = Page()
     }
     window.makeKeyAndVisible()
@@ -154,6 +155,21 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
     let segments = UISegmentedControl(items: ["Day", "Week", "Month"])
     segments.selectedSegmentIndex = 1
     page.navigationItem.titleView = segments
+    return UINavigationController(rootViewController: page)
+  }
+
+  /// Buttons on one piece of glass, "star,ellipsis,heart", and one on its own. A menu opens from each ellipsis.
+  private func toolbar() -> UINavigationController {
+    func item(_ icon: String) -> UIBarButtonItem {
+      let menu = icon == "ellipsis"
+      let actions = [("Copy", "doc.on.doc"), ("Share", "square.and.arrow.up")].map { title, icon in
+        UIAction(title: title, image: UIImage(systemName: icon)) { _ in }
+      }
+      return UIBarButtonItem(title: nil, image: UIImage(systemName: icon), primaryAction: menu ? nil : UIAction { _ in }, menu: menu ? UIMenu(children: actions) : nil)
+    }
+    let page = Page()
+    page.navigationItem.leftBarButtonItems = option("ITEMS", "star,ellipsis,heart").split(separator: ",").map { item(String($0)) }
+    page.navigationItem.rightBarButtonItem = item("ellipsis")
     return UINavigationController(rootViewController: page)
   }
 

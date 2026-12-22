@@ -27,6 +27,8 @@ export class Space {
   /** Where it was when the page was last drawn. */
   drawnX = 0;
   drawnY = 0;
+  drawnScaleX = 1;
+  drawnScaleY = 1;
   readonly element: Element;
   readonly #scrolls: boolean;
 
@@ -77,8 +79,12 @@ export class Space {
     };
   }
 
-  /** Whether it went so far that content without a drawing may be in view. */
+  /**
+   * Whether it went so far that content without a drawing may be in view, or grew so much that
+   * what is in it was measured too small to be exact.
+   */
   get strayed(): boolean {
+    if (this.scaleX > 2 * this.drawnScaleX || this.scaleY > 2 * this.drawnScaleY) return true;
     const far = (moved: number, slack: number) => Math.abs(moved) > Math.max(1, slack - 96);
     return this.#scrolls || this.moving
       ? far(this.x - this.drawnX, this.slackX) || far(this.y - this.drawnY, this.slackY)
@@ -164,6 +170,8 @@ export class SpaceMap {
     space.measure();
     space.drawnX = space.x;
     space.drawnY = space.y;
+    space.drawnScaleX = space.scaleX;
+    space.drawnScaleY = space.scaleY;
     this.#used.add(space);
     return space;
   }

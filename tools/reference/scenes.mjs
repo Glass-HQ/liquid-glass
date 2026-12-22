@@ -109,6 +109,24 @@ export const films = {
     part: [20, 310, 290, 230],
     step: 60,
   },
+  "menu-bar": {
+    keys: [
+      "SCENE=toolbar",
+      "BG=day",
+      "TOUCH=down 97 84; wait 60; up; wait 700; down 200 700; up; wait 700",
+    ],
+    part: [6, 50, 280, 150],
+    step: 60,
+  },
+  "menu-lone": {
+    keys: [
+      "SCENE=toolbar",
+      "BG=day",
+      "TOUCH=down 364 84; wait 60; up; wait 700; down 200 700; up; wait 700",
+    ],
+    part: [120, 50, 276, 150],
+    step: 60,
+  },
   hold: {
     keys: [
       ...controls,

@@ -1,6 +1,6 @@
 /**
  * Keeps the glass on a page up to date: watches the page, draws what changed of it, follows what
- * moves, and hands the rest to the render worker. There is one per page.
+ * moves, and has the glass over it drawn in the same frame. There is one per page.
  */
 
 import { Live } from "../capture/live";
@@ -12,11 +12,11 @@ import type { TileGlass } from "../capture/tiles";
 import { Walk } from "../capture/walk";
 import type { Role } from "../capture/walk";
 import { overlaps } from "../capture/css";
-import { backdropArea, backdropDensity } from "../optics/area";
+import { backdropArea, pageDensity } from "../optics/area";
 import type { Box } from "../optics/area";
-import { spaceSize } from "../protocol";
-import type { FromWorker, Layer, SurfaceFrame, ToWorker } from "../protocol";
-import RenderWorker from "../render/worker?worker&inline";
+import { spaceSize } from "../render/page";
+import type { Layer, SurfaceFrame } from "../render/page";
+import { Renderer } from "../render/renderer";
 import { Loop } from "./loop";
 import { addStyles } from "./styles";
 import { placeOf, Surface } from "./surface";
@@ -25,8 +25,6 @@ import type { Covered, SurfaceOptions } from "./surface";
 /** Moves something on by `dt` seconds. True while it hasn't come to rest. */
 export type Ticker = (dt: number, now: number) => boolean;
 
-/** Frames the worker may be behind before the page waits for it. */
-const inFlight = 2;
 /** How often glass that adapts looks at what is behind it. */
 const meterEvery = 250;
 /** Pixels of page drawn around glass that moves by itself, so it isn't drawn again every frame. */
@@ -37,16 +35,19 @@ const linger = meterEvery + 50;
 const followable = /^(transform|translate|scale|opacity|offset|computedOffset|easing|composite)$/;
 
 export class Engine {
-  readonly #worker = new RenderWorker({ name: "liquid-glass" });
+  readonly #renderer = new Renderer(
+    () => {
+      this.#tiles.reset();
+      this.#live.reset();
+      this.invalidate();
+    },
+    () => this.invalidate(),
+  );
   /** Holds the colour behind the page, for the browser to work out what a `var()` in it means. */
   readonly #behind = document.createElement("style");
-  readonly #loop = new Loop((now, dt) => this.#step(now, dt));
   /** What plays under glass. */
-  readonly #live = new Live(
-    (message, transfer) => this.#post(message, transfer),
-    () => this.wake(),
-  );
-  readonly #tiles = new Tiles((message, transfer) => this.#post(message, transfer), this.#live);
+  readonly #live = new Live(this.#renderer, () => this.wake());
+  readonly #tiles = new Tiles(this.#renderer, this.#live);
   readonly #surfaces = new Map<Element, Surface>();
   readonly #tickers = new Set<Ticker>();
   /** What a lens treats differently from the rest of the page. */
@@ -60,24 +61,24 @@ export class Engine {
   #layers: Layer[] = [];
   #order: Space[] = [];
   #shown = "";
-  /** The surfaces in the frames the worker hasn't drawn yet. */
-  readonly #pending: Surface[][] = [];
   #awakeUntil = 0;
   #meteredAt = 0;
   #animating = false;
   #waiting: (() => void)[] = [];
+  readonly #sizes = new ResizeObserver(() => this.invalidate());
+  /** After `#sizes`, so it draws knowing of them. */
+  readonly #loop = new Loop(
+    (now, dt) => {
+      for (const ticker of this.#tickers) if (!ticker(dt, now)) this.#tickers.delete(ticker);
+    },
+    (now, dt) => this.#draw(now, dt),
+  );
 
   constructor() {
     addStyles();
     this.#behind.setAttribute("data-lg-ignore", "");
     document.head.append(this.#behind);
     this.backdrop = "Canvas";
-    this.#worker.addEventListener("message", ({ data }: MessageEvent<FromWorker>) =>
-      this.#receive(data),
-    );
-    this.#worker.addEventListener("error", (event) => {
-      throw new Error(`[liquid-glass] The renderer stopped: ${event.message}`);
-    });
     whenPicturesLoad(() => this.invalidate());
     this.#watch();
   }
@@ -92,8 +93,7 @@ export class Engine {
     const surface = new Surface(host, options, above);
     this.#surfaces.set(host, surface);
     this.#sizes.observe(host);
-    const canvas = surface.canvas.transferControlToOffscreen();
-    this.#post({ type: "surface", id: surface.id, canvas }, [canvas]);
+    this.#renderer.addSurface(surface.id, surface.canvas);
     this.invalidate();
     return surface;
   }
@@ -101,7 +101,7 @@ export class Engine {
   remove(surface: Surface): void {
     this.#surfaces.delete(surface.host);
     this.#sizes.unobserve(surface.host);
-    this.#post({ type: "remove", id: surface.id });
+    this.#renderer.removeSurface(surface.id);
     surface.detach();
     // Nothing draws any more, so nothing else would let go of the videos.
     if (this.#surfaces.size === 0) this.#live.reset();
@@ -150,37 +150,6 @@ export class Engine {
   wake(): void {
     this.#awakeUntil = performance.now() + linger;
     if (this.#surfaces.size > 0 && document.visibilityState === "visible") this.#loop.wake();
-  }
-
-  readonly #sizes = new ResizeObserver(() => this.invalidate());
-
-  #post(message: ToWorker, transfer: Transferable[] = []): void {
-    this.#worker.postMessage(message, transfer);
-  }
-
-  #receive(message: FromWorker): void {
-    switch (message.type) {
-      case "drawn": {
-        for (const surface of this.#pending.shift()!) surface.shown = !surface.canvas.hidden;
-        if (!this.#dirty && this.#pending.length === 0)
-          for (const done of this.#waiting.splice(0)) done();
-        for (let index = 0; index < message.luma.length; index += 2)
-          for (const surface of this.#surfaces.values())
-            if (surface.id === message.luma[index]) {
-              const luma = message.luma[index + 1]!;
-              if (Math.abs(luma - (surface.luma ?? -1)) > 0.01) this.wake();
-              surface.luma = luma;
-            }
-        break;
-      }
-      case "lost":
-        this.#tiles.reset();
-        this.#live.reset();
-        this.invalidate();
-        break;
-      case "failed":
-        throw new Error(`[liquid-glass] ${message.reason}`);
-    }
   }
 
   // ---- What can change ----
@@ -343,11 +312,9 @@ export class Engine {
 
   // ---- A frame ----
 
-  #step(now: number, dt: number): boolean {
+  #draw(now: number, dt: number): boolean {
     if (this.#surfaces.size === 0 || document.visibilityState !== "visible") return false;
-    if (this.#pending.length >= inFlight) return true;
-
-    for (const ticker of this.#tickers) if (!ticker(dt, now)) this.#tickers.delete(ticker);
+    if (!this.#renderer.ready) return this.#tickers.size > 0 || !this.#renderer.lost;
     if (this.#animating) this.#findAnimated();
 
     const pixelRatio = devicePixelRatio;
@@ -359,23 +326,21 @@ export class Engine {
     const byId = new Map<number, TileGlass>();
     const view = { x: -64, y: -64, width: innerWidth + 128, height: innerHeight + 128 };
     const surfaces = [...this.#surfaces.values()];
-    // Reading comes first and writing after, so the browser lays the page out once.
+    for (const [id, luma] of this.#renderer.measured())
+      for (const surface of surfaces) if (surface.id === id) surface.luma = luma;
+    // Reading comes first and writing after, so the page isn't laid out again in between.
     for (const surface of surfaces) {
       surface.place = placeOf(surface.host);
       if (this.#restyle) surface.restyle();
     }
     this.#restyle = false;
+    for (const space of this.#spaces.used) space.measure();
     for (const surface of surfaces) {
       if (!surface.settle(dt)) settled = false;
       const look = surface.looks(pixelRatio);
-      const visible = look !== null && look.shapes.length > 0;
-      if (surface.canvas.hidden === visible) {
-        surface.canvas.hidden = !visible;
-        surface.shown = false;
-      }
-      if (!visible) continue;
-      const { place } = surface;
       const box = surface.position(look, pixelRatio);
+      if (!look || !box) continue;
+      const { place } = surface;
       const frame: SurfaceFrame = {
         id: surface.id,
         x: place.x + box.x * place.scaleX,
@@ -394,11 +359,7 @@ export class Engine {
         meter: meter && surface.adapts,
       };
       const region = backdropArea(frame, pixelRatio);
-      if (!overlaps(region, view)) {
-        // Nobody can see whether it is there.
-        surface.shown = true;
-        continue;
-      }
+      if (!overlaps(region, view)) continue;
       frames.push(frame);
       const escaped = surface.covered !== undefined && !this.#covers(surface.covered, region);
       if (escaped) this.#dirty = true;
@@ -411,17 +372,15 @@ export class Engine {
           width: region.width + 2 * room,
           height: region.height + 2 * room,
         },
-        density: Math.max(1, backdropDensity(look.recipe, pixelRatio)),
+        density: pageDensity(look.recipe, pixelRatio),
       };
       glass.set(surface.host, entry);
       byId.set(surface.id, entry);
     }
 
     const shown = frames.map((frame) => frame.id).join();
-    for (const space of this.#spaces.used) space.measure();
     const strayed = [...this.#spaces.used].some((space) => space.strayed);
-    const draw = this.#dirty || strayed || shown !== this.#shown;
-    if (draw) {
+    if (this.#dirty || strayed || shown !== this.#shown) {
       this.#dirty = false;
       this.#shown = shown;
       for (const surface of surfaces) {
@@ -433,20 +392,15 @@ export class Engine {
     const spaces = new Float32Array(this.#order.length * spaceSize);
     for (const [index, { x, y, scaleX, scaleY, opacity }] of this.#order.entries())
       spaces.set([x, y, scaleX, scaleY, opacity], index * spaceSize);
+    for (const surface of surfaces) surface.put();
     this.#live.send();
-    this.#pending.push(surfaces.filter(({ id }) => byId.has(id)));
-    this.#post({
-      type: "frame",
-      pixelRatio,
-      spaces,
-      surfaces: frames,
-      ...(draw && { layers: this.#layers }),
-    });
+    this.#renderer.draw(pixelRatio, spaces, this.#layers, frames);
+    for (const done of this.#waiting.splice(0)) done();
     return (
       this.#tickers.size > 0 ||
       this.#animating ||
       this.#live.restless ||
-      this.#dirty ||
+      this.#renderer.measuring ||
       !settled ||
       now < this.#awakeUntil
     );

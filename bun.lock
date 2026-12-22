@@ -28,7 +28,7 @@
     },
     "packages/liquid-glass": {
       "name": "@glass-hq/liquid-glass",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "devDependencies": {
         "@types/react": "catalog:",
         "@types/react-dom": "catalog:",

@@ -28,8 +28,6 @@ export default defineConfig({
       },
     },
   ],
-  // The worker and its shaders are inlined, so apps need no bundler setup to load them.
-  worker: { format: "es", plugins: () => [strings] },
   build: {
     target: "es2023",
     lib: {

@@ -8,18 +8,23 @@ import type { Box } from "./css";
 import { newId } from "./live";
 import type { Live } from "./live";
 import type { Glass, GlassItem, Item, Paint } from "./walk";
-import type { Layer, Placed, ToWorker } from "../protocol";
+import type { Layer, Placed } from "../render/page";
+import type { Renderer } from "../render/renderer";
 import type { Space } from "./spaces";
 
 export interface TileGlass extends Glass {
-  /** Texels per pixel it needs of the page. */
+  /** Texels per pixel it needs of the page. Glass that needs as many shares its tiles. */
   readonly density: number;
+}
+
+interface Above extends TileGlass {
+  readonly space: Space;
 }
 
 interface Group {
   readonly items: Item[];
   /** The glass above it. */
-  readonly under: TileGlass[];
+  readonly under: Above[];
 }
 
 interface Tile {
@@ -27,21 +32,24 @@ interface Tile {
   used: number;
 }
 
-const side = 256;
+/** Texels across. A lens needs many for a small part of the page, frosted glass few for a large. */
+const side = 384;
 /** Tiles nothing shows any more are kept for this many draws, for when they scroll back. */
 const keptFor = 30;
 
 export class Tiles {
-  readonly #post: (message: ToWorker, transfer?: Transferable[]) => void;
+  readonly #renderer: Renderer;
   readonly #tiles = new Map<string, Tile>();
   readonly #live: Live;
-  #canvas: OffscreenCanvas | undefined;
-  #context: Paint | undefined;
+  readonly #context: Paint = new OffscreenCanvas(side + 2, side + 2).getContext("2d", {
+    willReadFrequently: true,
+  })!;
   #clock = 0;
   #pixelRatio = 1;
 
-  constructor(post: (message: ToWorker, transfer?: Transferable[]) => void, live: Live) {
-    this.#post = post;
+  constructor(renderer: Renderer, live: Live) {
+    this.#renderer = renderer;
+    this.#context.imageSmoothingQuality = "high";
     this.#live = live;
   }
 
@@ -62,15 +70,16 @@ export class Tiles {
     const layers: Layer[] = [];
     for (const group of groups(entries, glass)) {
       if ("surface" in group) {
-        layers.push({ kind: "glass", surface: group.surface });
+        const { density } = glass.get(group.surface)!;
+        layers.push({ kind: "glass", surface: group.surface, density });
         continue;
       }
       const [first] = group.items as [Item];
       const images = first.live
-        ? [{ id: this.#live.idOf(first.live), ...first.box, inset: 0 }]
+        ? [{ id: this.#live.idOf(first.live), ...first.box, inset: 0, density: 0 }]
         : first.frost
-          ? [{ id: 0, ...first.box, inset: 0 }]
-          : this.#tile(group);
+          ? [{ id: 0, ...first.box, inset: 0, density: 0 }]
+          : this.#tiled(group);
       if (images.length === 0) continue;
       layers.push({
         kind: "images",
@@ -94,29 +103,50 @@ export class Tiles {
         frost: first.frost,
       });
     }
-    const unused: number[] = [];
     for (const [key, tile] of this.#tiles) {
       if (this.#clock - tile.used < keptFor) continue;
-      unused.push(tile.id);
+      this.#renderer.dropImage(tile.id);
       this.#tiles.delete(key);
     }
-    if (unused.length > 0) this.#post({ type: "drop", ids: unused });
     return layers;
   }
 
-  #tile({ items, under }: Group): Placed[] {
+  #tiled({ items, under }: Group): Placed[] {
+    if (items[0]!.front) return this.#tile(items, under, this.#pixelRatio, 0);
+    return [...Map.groupBy(under, (it) => it.density)].flatMap(([density, those]) =>
+      this.#tile(items, those, density, density),
+    );
+  }
+
+  /** What `under` shows of these. Only glass of that density gets to see it, or any if it is 0. */
+  #tile(
+    items: readonly Item[],
+    under: readonly Above[],
+    density: number,
+    shownAt: number,
+  ): Placed[] {
     const { space } = items[0]!;
-    const density = items[0]!.sharp ? this.#pixelRatio : Math.max(...under.map((it) => it.density));
-    const size = Math.round(side * density) / density;
-    const slackX = space.slackX / space.scaleX;
-    const slackY = space.slackY / space.scaleY;
+    const size = side / density;
     const cells = new Set<string>();
     const cellAt = (value: number) => Math.floor(value / size);
-    for (const { region } of under) {
+    // Never further than there is something: on screen, what is scaled to nearly nothing is all of
+    // an endless plane.
+    const { left, top, right, bottom } = around(items);
+    for (const { region, space: own } of under) {
       const { x, y, width, height } = space.into(region);
-      for (let row = cellAt(y - slackY); row <= cellAt(y + height + slackY); row++)
-        for (let column = cellAt(x - slackX); column <= cellAt(x + width + slackX); column++)
-          cells.add(`${column} ${row}`);
+      // What scrolls along with the glass stays where it is behind it.
+      const slackX = own === space ? 0 : space.slackX / space.scaleX;
+      const slackY = own === space ? 0 : space.slackY / space.scaleY;
+      const [firstRow, lastRow] = [
+        cellAt(Math.max(top, y - slackY)),
+        cellAt(Math.min(bottom, y + height + slackY)),
+      ];
+      const [first, last] = [
+        cellAt(Math.max(left, x - slackX)),
+        cellAt(Math.min(right, x + width + slackX)),
+      ];
+      for (let row = firstRow; row <= lastRow; row++)
+        for (let column = first; column <= last; column++) cells.add(`${column} ${row}`);
     }
     const placed: Placed[] = [];
     for (const cell of cells) {
@@ -130,34 +160,30 @@ export class Tiles {
       const cover = inside.findLastIndex((item) => item.solid && contains(item, box));
       if (cover > 0) inside = inside.slice(cover);
       if (inside.length === 0) continue;
-      const flat = inside.length === 1 && inside[0]!.solid && contains(inside[0]!, box);
+      const flat = inside.length === 1 && !!inside[0]!.solid && contains(inside[0]!, box);
       const key = flat
         ? `flat ${inside[0]!.solid}`
         : `${cell} ${density} ${inside.map(hashOf).join(" ")}`;
+      const drawn = flat ? box : trimmed(box, around(inside), density);
       let tile = this.#tiles.get(key);
       if (!tile) {
         tile = { id: newId(), used: 0 };
         this.#tiles.set(key, tile);
-        const image = this.#draw(inside, box, density, flat ? 1 : Math.round(side * density));
-        this.#post({ type: "image", id: tile.id, image, drawn: true }, [image]);
+        this.#draw(tile.id, inside, drawn, density, flat);
       }
       tile.used = this.#clock;
-      placed.push({ id: tile.id, ...box, inset: flat ? 0 : 1 });
+      placed.push({ id: tile.id, ...drawn, inset: flat ? 0 : 1, density: shownAt });
     }
     return placed;
   }
 
-  #draw(items: readonly Item[], box: Box, density: number, texels: number): ImageBitmap {
-    const size = texels === 1 ? 1 : texels + 2;
-    if (!this.#canvas) {
-      this.#canvas = new OffscreenCanvas(size, size);
-      this.#context = this.#canvas.getContext("2d", { willReadFrequently: true })!;
-    }
-    const context = this.#context!;
-    this.#canvas.width = this.#canvas.height = size;
-    context.imageSmoothingQuality = "high";
+  /** Draws one tile; `flat` is one colour all over, which takes a single texel. */
+  #draw(id: number, items: readonly Item[], box: Box, density: number, flat: boolean): void {
+    const context = this.#context;
+    context.setTransform(1, 0, 0, 1, 0, 0);
+    context.clearRect(0, 0, side + 2, side + 2);
     // One texel more on every side, so tiles meet without a seam.
-    const edge = texels === 1 ? 0 : 1;
+    const edge = flat ? 0 : 1;
     for (const item of items) {
       context.setTransform(density, 0, 0, density, edge - box.x * density, edge - box.y * density);
       context.save();
@@ -170,7 +196,8 @@ export class Tiles {
       item.paint(context);
       context.restore();
     }
-    return this.#canvas.transferToImageBitmap();
+    const across = (length: number) => (flat ? 1 : Math.round(length * density) + 2);
+    this.#renderer.setImage(id, context.canvas, across(box.width), across(box.height));
   }
 }
 
@@ -188,6 +215,24 @@ const contains = (item: Item, box: Box): boolean => {
     item.cuts.every((cut) => cut.space !== item.space || (cut.radius === 0 && holds(cut)))
   );
 };
+
+/** The sides of what is drawn. */
+const around = (items: readonly Item[]) => ({
+  left: Math.min(...items.map(({ box }) => box.x)),
+  top: Math.min(...items.map(({ box }) => box.y)),
+  right: Math.max(...items.map(({ box }) => box.x + box.width)),
+  bottom: Math.max(...items.map(({ box }) => box.y + box.height)),
+});
+
+/** A tile without its empty sides, in whole texels. */
+function trimmed(box: Box, to: ReturnType<typeof around>, density: number): Box {
+  const texels = (length: number) => Math.min(side, Math.max(0, length * density));
+  const left = Math.floor(texels(to.left - box.x)) / density;
+  const top = Math.floor(texels(to.top - box.y)) / density;
+  const right = Math.ceil(texels(to.right - box.x)) / density;
+  const bottom = Math.ceil(texels(to.bottom - box.y)) / density;
+  return { x: box.x + left, y: box.y + top, width: right - left, height: bottom - top };
+}
 
 const cutsKey = (item: Item, own: boolean): string =>
   item.cuts
@@ -222,13 +267,13 @@ function groups(
   glass: ReadonlyMap<number, TileGlass>,
 ): (Group | GlassItem)[] {
   const result: (Group | GlassItem)[] = [];
-  const above: TileGlass[] = [];
+  const above: Above[] = [];
   let last: { signature: string; group: Group } | undefined;
   for (const entry of entries.toReversed()) {
     if (entry.kind === "glass") {
       const surface = glass.get(entry.surface);
       if (!surface) continue;
-      above.push(surface);
+      above.push({ ...surface, space: entry.space });
       result.push(entry);
       last = undefined;
       continue;
@@ -246,7 +291,7 @@ function groups(
         id !== entry.except && (!entry.only || entry.only === id) && overlaps(region, near),
     );
     if (!shown) continue;
-    const signature = `${space.id} ${entry.opacity} ${entry.only} ${entry.except} ${entry.front} ${entry.content} ${entry.sharp} ${cutsKey(entry, false)}`;
+    const signature = `${space.id} ${entry.opacity} ${entry.only} ${entry.except} ${entry.front} ${entry.content} ${cutsKey(entry, false)}`;
     if (last?.signature === signature && !alone(entry)) last.group.items.unshift(entry);
     else {
       const group = {

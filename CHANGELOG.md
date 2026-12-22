@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.1.2
+
+- No more flashes on iPhone and iPad. Glass was drawn in a worker, whose pictures Safari put on screen
+  a frame or more before the page was ready for them: a small copy of a switch, a tab or a menu showed
+  up beside it on the first touch. Glass is now drawn in the same frame as the page around it.
+- Glass doesn't stop until the page is loaded again. An element that grew from almost nothing, a video,
+  canvas or redirected image of another site, or a GPU that went away could end it for good, and leave
+  moving glass at the size it had. What can't be shown under glass is now left out and named in the
+  console, with the reason.
+- A menu that opens from a toolbar's button is made of the whole piece of glass the button is on, as on
+  iOS. In a `GlassGroup`, a button turns into its menu as well.
+- A menu's rows no longer stick out of its glass while it opens and closes.
+- A WebGL canvas that the page draws after the glass is no longer missing under it.
+- About a sixth of the GPU memory for the page under the glass.
+
 ## 0.1.1
 
 - Glass no longer stops for good when a video starts, changes source or closes under it. It threw

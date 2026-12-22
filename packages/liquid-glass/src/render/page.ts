@@ -1,6 +1,6 @@
-/** What the page sends its render worker, and what comes back. */
+/** The page as the renderer gets it. */
 
-import type { RecipeVector } from "./optics/recipe";
+import type { RecipeVector } from "../optics/recipe";
 
 /**
  * A space is one coordinate system of the page: the document, a scroller's content, something
@@ -27,6 +27,8 @@ export interface Placed {
   readonly height: number;
   /** Texels around it that only exist to blend with its neighbours. */
   readonly inset: number;
+  /** Drawn for glass of this density, or for any if it is 0. */
+  readonly density: number;
 }
 
 /** An element that filters what is behind it: evenly, or from one side (1 top, clockwise) on. */
@@ -55,7 +57,7 @@ export type Layer =
       readonly images: readonly Placed[];
       readonly frost?: Frost | undefined;
     }
-  | { readonly kind: "glass"; readonly surface: number };
+  | { readonly kind: "glass"; readonly surface: number; readonly density: number };
 
 /** One surface as it should look now. */
 export interface SurfaceFrame {
@@ -81,30 +83,3 @@ export interface SurfaceFrame {
   /** Ask for the brightness behind it. */
   readonly meter: boolean;
 }
-
-export type ToWorker =
-  | { readonly type: "surface"; readonly id: number; readonly canvas: OffscreenCanvas }
-  | { readonly type: "remove"; readonly id: number }
-  | {
-      readonly type: "image";
-      readonly id: number;
-      readonly image: ImageBitmap | VideoFrame;
-      /** Taken from a 2D canvas, which not every browser premultiplies on the way here. */
-      readonly drawn: boolean;
-    }
-  | { readonly type: "drop"; readonly ids: readonly number[] }
-  | {
-      readonly type: "frame";
-      readonly pixelRatio: number;
-      readonly spaces: Spaces;
-      /** Left out when nothing but positions changed. */
-      readonly layers?: readonly Layer[];
-      readonly surfaces: readonly SurfaceFrame[];
-    };
-
-export type FromWorker =
-  /** A frame is on screen; `luma` holds id, brightness pairs that were asked for. */
-  | { readonly type: "drawn"; readonly drew: number; readonly luma: readonly number[] }
-  /** The GPU was reset: everything has to be sent again. */
-  | { readonly type: "lost" }
-  | { readonly type: "failed"; readonly reason: string };

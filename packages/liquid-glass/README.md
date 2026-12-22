@@ -9,8 +9,8 @@ Android.
 - **Every control of iOS**: buttons that lean when pulled, menus that grow out of their button,
   switches, sliders, segmented controls and a tab bar whose selection lifts into a lens.
 - **Real elements on top.** What people read, click and hear stays HTML; the glass is a picture
-  behind it, drawn in a worker.
-- **No dependencies**, and about 35 KB for the first piece of glass or 52 KB for everything
+  behind it, drawn in the same frame.
+- **No dependencies**, and about 36 KB for the first piece of glass or 53 KB for everything
   (gzip, with its CSS).
 
 [See it live](https://glassapp.dev/liquid-glass)
@@ -150,7 +150,8 @@ with a `name` are part of a form.
 ```
 
 A menu opens on press, so one gesture can open it, slide to a row and choose it. It covers the
-whole page and stays inside the window. Submenus open in place, over the menu they are in.
+whole page and stays inside the window. Submenus open in place, over the menu they are in. From a
+toolbar's button, the whole piece of glass that the button is on turns into the menu, as on iOS.
 Arrow keys, Home, End, Escape and typing a row's first letters work too.
 
 For a right-click or a long press, put a `GlassContextMenuTrigger` around the area and use
@@ -231,7 +232,7 @@ The library adds its CSS itself when the first glass mounts. If you render on a 
 - A finger that rests on a control has it; a quick swipe over one scrolls the page, as on iOS.
 - Motion follows `prefers-reduced-motion`, and controls read right to left where the page does.
 
-It needs WebGL2, `OffscreenCanvas` in workers, popovers and `light-dark()`: Safari 17.5, Chrome 123,
+It needs WebGL2, `OffscreenCanvas`, popovers and `light-dark()`: Safari 17.5, Chrome 123,
 Firefox 128 or later.
 
 ## License

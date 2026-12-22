@@ -1,6 +1,6 @@
 /** How much of the page a surface shows, and how finely. */
 
-import type { SurfaceFrame } from "../protocol";
+import type { SurfaceFrame } from "../render/page";
 import { at, reach } from "./recipe";
 import type { RecipeVector } from "./recipe";
 
@@ -18,6 +18,12 @@ export const shapeSize = 8;
 export function backdropDensity(recipe: RecipeVector, pixelRatio: number): number {
   if (recipe[at.sharp]! > 0.5) return pixelRatio;
   return recipe[at.blurAt0]! > 0.4 ? 0.75 : Math.min(1.5, Math.max(1, pixelRatio));
+}
+
+/** Texels per CSS pixel the page is drawn at for it: as many, or two that become one evenly. */
+export function pageDensity(recipe: RecipeVector, pixelRatio: number): number {
+  const density = backdropDensity(recipe, pixelRatio);
+  return density < 1 ? 2 * density : density;
 }
 
 /**

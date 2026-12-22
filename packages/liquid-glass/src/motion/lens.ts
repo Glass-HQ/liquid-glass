@@ -60,7 +60,6 @@ export class Lens {
     this.surface = engine.add(this.#host, {}, true);
     this.surface.look = (place) => this.#look(place.width, place.height);
     this.#undrive = engine.drive(options.pill);
-    engine.roles.set(options.control, { sharp: true });
     // A thumb fades on top of what the lens blurs. A selection may itself be glass on the page.
     if (options.material !== "lens") engine.roles.set(options.pill, { content: this.surface.id });
   }
@@ -97,9 +96,7 @@ export class Lens {
       this.glass.to(0, fade);
     }
     const wasUp = this.glass.value > 0 || this.glass.target > 0;
-    // The pill stays whole until its lens is on screen.
-    const seen = this.glass.value === 0 || this.surface.shown ? dt : 0;
-    let moving = [this.size.step(dt), this.glass.step(seen, 0.002)].includes(true);
+    let moving = [this.size.step(dt), this.glass.step(dt, 0.002)].includes(true);
     if (wasUp) {
       if (this.#drift.step(dt)) moving = true;
       const [width, height] = this.size.target === 1 ? this.#lifted : this.#rest;
@@ -170,7 +167,6 @@ export class Lens {
 
   remove(): void {
     this.#undrive();
-    this.#engine.roles.delete(this.#options.control);
     this.#engine.roles.delete(this.#options.pill);
     this.#engine.remove(this.surface);
     this.#host.remove();

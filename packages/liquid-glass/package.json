@@ -1,6 +1,6 @@
 {
   "name": "@glass-hq/liquid-glass",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Apple's Liquid Glass for the web: it bends and blurs the real page behind it, in every browser.",
   "keywords": [
     "glass",

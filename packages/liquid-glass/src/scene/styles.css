@@ -7,11 +7,8 @@
   pointer-events: none;
   & > canvas {
     position: absolute;
-    inset: 0 auto auto 0;
     max-width: none;
     margin: 0;
-    object-fit: none;
-    object-position: 0 0;
     transform-origin: 0 0;
   }
 }

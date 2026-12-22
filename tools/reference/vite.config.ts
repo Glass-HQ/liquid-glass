@@ -11,7 +11,6 @@ export default defineConfig({
   publicDir: here("out/ios"),
   cacheDir: here("node_modules/.vite"),
   plugins: [react()],
-  worker: { format: "es" },
   server: { port: 5320, strictPort: true, hmr: false },
   resolve: {
     dedupe: ["react", "react-dom"],

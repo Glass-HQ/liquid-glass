@@ -25,12 +25,11 @@ export function GlassToolbar({
   const { surface } = useGlass(
     host,
     { material, appearance, tint, radius, interactive: true },
-    () => {
-      const bar = host.current!;
+    (bar) => {
       const pieces = parts(bar);
-      if (pieces.length === 1) return [{ elements: [bar], radius }];
+      if (pieces.length === 1) return [{ elements: [bar], bar: true }];
       const pad = pieces[0]![0]!.offsetTop;
-      return pieces.map((elements) => ({ elements, radius, pad }));
+      return pieces.map((elements) => ({ elements, pad, bar: true }));
     },
   );
   return (

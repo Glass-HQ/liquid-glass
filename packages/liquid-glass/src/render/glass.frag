@@ -91,7 +91,8 @@ vec3 field(vec2 p) {
       normal = normalize(mix(normal, normalize(ellipse), uRecipe[ovalization]));
     vec2 steep = normal;
     if (uSoft > 0.0) {
-      // A round shape shrinks as its distances are blurred, and a small one is gone.
+      // A round shape shrinks as its distances are blurred, and a small one is gone. `cut.ts` cuts
+      // a menu's list to what is left.
       float half_ = min(halfSize.x, halfSize.y);
       float middle = max(0.0, shape.x + half_);
       float round_ = unit(radius / half_) * uSoft;

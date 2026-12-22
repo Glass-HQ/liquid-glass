@@ -37,7 +37,7 @@ bun run check    # format, lint and types
 | Folder in `src` | What it does                                                                                                                           |
 | --------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | `capture`       | Reads the page in the order it paints and draws what lies under glass into tiles. A tile is only drawn again when its content changes. |
-| `render`        | The worker: puts the tiles behind each surface together, blurs them, and draws the glass in one shader.                                |
+| `render`        | Puts the tiles behind each surface together, blurs them, and draws the glass in one shader, in the same frame as the page.             |
 | `optics`        | Apple's recipes: how much each size of glass bends, blurs, tints and shines, in light and dark.                                        |
 | `scene`         | The engine that ties them together, the surfaces, and the CSS.                                                                         |
 | `motion`        | Springs, and how glass gives under a finger.                                                                                           |

@@ -6,13 +6,16 @@
  * together the part of the page behind it, blurs that into a chain of ever softer levels, and
  * runs the glass shader over it. A surface is drawn again only if something in that part, or the
  * surface itself, is different from last time.
+ *
+ * It draws in the same task as the page's own changes, never in a worker: a picture from a worker
+ * gets on screen when it likes, a frame before or after the elements it belongs to.
  */
 
 import { backdropArea, backdropDensity, shapeSize } from "../optics/area";
 import { tintMatrix, toneMatrix } from "../optics/color";
 import { at, recipeLength } from "../optics/recipe";
-import { spaceSize } from "../protocol";
-import type { Frost, Layer, Spaces, SurfaceFrame } from "../protocol";
+import { spaceSize } from "./page";
+import type { Frost, Layer, Spaces, SurfaceFrame } from "./page";
 import blurSource from "./blur.frag?raw";
 import frostSource from "./frost.frag?raw";
 import { createTarget, deleteTarget, Program, TargetPool } from "./gl";
@@ -33,30 +36,28 @@ type Origin = Pick<Rect, "x" | "y">;
 interface Image {
   texture: WebGLTexture | null;
   version: number;
-  /** Its colours aren't multiplied by its alpha yet. */
-  straight: boolean;
   width: number;
   height: number;
 }
 
 interface Surface {
   readonly id: number;
-  readonly canvas: OffscreenCanvas;
-  readonly context: OffscreenCanvasRenderingContext2D;
+  readonly canvas: HTMLCanvasElement;
+  readonly context: CanvasRenderingContext2D;
   /** What it was last drawn from. */
   signature: number[];
   /** Whether the brightness behind it has been read since it changed. */
   measured: boolean;
   frame: SurfaceFrame | null;
-  /** Kept when other glass lies over this one. */
+  /** Kept while other glass lies over this one, and when it last did. */
   output: Target | null;
+  outputUsed: number;
   version: number;
 }
 
 /** One image to draw into a backdrop, in viewport pixels. */
 interface Piece {
   readonly texture: WebGLTexture | null;
-  readonly straight: boolean;
   /** The part of the texture to draw. */
   readonly source: readonly number[];
   readonly rect: Rect;
@@ -71,7 +72,17 @@ interface Piece {
   readonly frost?: Frost | undefined;
 }
 
+/** Brightness on its way back from the GPU. */
+interface Reading {
+  readonly id: number;
+  readonly buffer: WebGLBuffer;
+  readonly bytes: number;
+  readonly done: WebGLSync;
+}
+
 const maxShapes = 8;
+/** Draws after which a picture of glass that nothing lies over any more is let go of. */
+const keptFor = 240;
 
 const defines = `${Object.entries(at)
   .map(([name, index]) => `#define ${name} ${index}`)
@@ -92,20 +103,34 @@ const isEmpty = (rect: Rect) => rect.width <= 0 || rect.height <= 0;
 export class Renderer {
   readonly #canvas = new OffscreenCanvas(1, 1);
   readonly #gl: WebGL2RenderingContext;
-  readonly #tile: Program;
-  readonly #blur: Program;
-  readonly #frost: Program;
-  readonly #glass: Program;
-  readonly #pool: TargetPool;
+  #tile!: Program;
+  #blur!: Program;
+  #frost!: Program;
+  #glass!: Program;
+  #pool!: TargetPool;
   readonly #images = new Map<number, Image>();
   readonly #surfaces = new Map<number, Surface>();
-  /** Whether bitmaps taken from a 2D canvas arrive with straight alpha, as in WebKit. */
-  readonly #straight: boolean;
+  readonly #changed: () => void;
+  #readings: Reading[] = [];
   #layers: readonly Layer[] = [];
   #version = 0;
+  #clock = 0;
+  #compiled = false;
+  /** The GPU went away, and may come back. */
+  lost = false;
 
-  constructor(onLost: () => void) {
-    this.#canvas.addEventListener("webglcontextlost", onLost);
+  /** `restored` is called when all pictures have to be set again, `changed` to be drawn again. */
+  constructor(restored: () => void, changed: () => void) {
+    this.#changed = changed;
+    this.#canvas.addEventListener("webglcontextlost", (event) => {
+      event.preventDefault();
+      this.lost = true;
+    });
+    this.#canvas.addEventListener("webglcontextrestored", () => {
+      this.lost = false;
+      this.#start();
+      restored();
+    });
     const gl = this.#canvas.getContext("webgl2", {
       alpha: true,
       antialias: false,
@@ -114,6 +139,18 @@ export class Renderer {
     });
     if (!gl) throw new Error("WebGL2 isn't available in this browser");
     this.#gl = gl;
+    this.#start();
+  }
+
+  #start(): void {
+    const gl = this.#gl;
+    this.#compiled = false;
+    this.#images.clear();
+    this.#readings = [];
+    for (const surface of this.#surfaces.values()) {
+      surface.signature = [];
+      surface.output = null;
+    }
     this.#tile = new Program(gl, vertexSource, tileSource);
     this.#blur = new Program(gl, vertexSource, blurSource);
     this.#frost = new Program(gl, vertexSource, frostSource);
@@ -126,41 +163,31 @@ export class Renderer {
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.bindVertexArray(gl.createVertexArray());
-    this.#straight = this.#arrivesStraight();
   }
 
-  /** Moves to a new GPU context, with the surfaces of the old one. */
-  adopt(old: Renderer): void {
-    for (const { id, canvas, context } of old.#surfaces.values())
-      this.#surfaces.set(id, blank(id, canvas, context));
+  /** Whether the shaders are compiled. Until then the page goes on without glass. */
+  get ready(): boolean {
+    this.#compiled ||= [this.#tile, this.#blur, this.#frost, this.#glass].every((it) => it.ready);
+    return this.#compiled && !this.lost;
   }
 
-  #arrivesStraight(): boolean {
-    const gl = this.#gl;
-    const canvas = new OffscreenCanvas(1, 1);
-    const context = canvas.getContext("2d", { willReadFrequently: true })!;
-    context.fillStyle = "rgb(255 255 255 / 0.5)";
-    context.fillRect(0, 0, 1, 1);
-    const probe = createTarget(gl, 1, 1);
-    gl.texSubImage2D(
-      gl.TEXTURE_2D,
-      0,
-      0,
-      0,
-      gl.RGBA,
-      gl.UNSIGNED_BYTE,
-      canvas.transferToImageBitmap(),
-    );
-    const pixel = new Uint8Array(4);
-    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
-    deleteTarget(gl, probe);
-    return pixel[0]! > 200;
-  }
-
-  addSurface(id: number, canvas: OffscreenCanvas): void {
-    const context = canvas.getContext("2d")!;
-    context.globalCompositeOperation = "copy";
-    this.#surfaces.set(id, blank(id, canvas, context));
+  addSurface(id: number, canvas: HTMLCanvasElement): void {
+    const surface: Surface = {
+      id,
+      canvas,
+      context: canvas.getContext("2d")!,
+      signature: [],
+      measured: false,
+      frame: null,
+      output: null,
+      outputUsed: 0,
+      version: 0,
+    };
+    canvas.addEventListener("contextrestored", () => {
+      surface.signature = [];
+      this.#changed();
+    });
+    this.#surfaces.set(id, surface);
   }
 
   removeSurface(id: number): void {
@@ -169,13 +196,17 @@ export class Renderer {
     this.#surfaces.delete(id);
   }
 
-  setImage(id: number, source: ImageBitmap | VideoFrame, drawn: boolean): void {
+  /** Keeps what a canvas or video shows now, from its top left corner on. */
+  setImage(
+    id: number,
+    source: OffscreenCanvas | HTMLCanvasElement | HTMLVideoElement,
+    width: number,
+    height: number,
+  ): void {
     const gl = this.#gl;
-    const width = "displayWidth" in source ? source.displayWidth : source.width;
-    const height = "displayHeight" in source ? source.displayHeight : source.height;
     let image = this.#images.get(id);
     if (!image) {
-      image = { texture: gl.createTexture(), version: 0, straight: false, width: 0, height: 0 };
+      image = { texture: gl.createTexture(), version: 0, width: 0, height: 0 };
       gl.bindTexture(gl.TEXTURE_2D, image.texture);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
@@ -183,58 +214,50 @@ export class Renderer {
       this.#images.set(id, image);
     }
     gl.bindTexture(gl.TEXTURE_2D, image.texture);
-    // Safari copies a live picture on the GPU, but only into a texture made anew.
-    if (drawn && image.width === width && image.height === height)
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, source);
-    else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
-    source.close();
+    const { RGBA, UNSIGNED_BYTE } = gl;
+    gl.texImage2D(gl.TEXTURE_2D, 0, RGBA, width, height, 0, RGBA, UNSIGNED_BYTE, source);
     image.width = width;
     image.height = height;
     image.version = ++this.#version;
-    image.straight = drawn && this.#straight;
   }
 
-  dropImages(ids: readonly number[]): void {
-    for (const id of ids) {
-      const image = this.#images.get(id);
-      if (image) this.#gl.deleteTexture(image.texture);
-      this.#images.delete(id);
-    }
+  dropImage(id: number): void {
+    const image = this.#images.get(id);
+    if (image) this.#gl.deleteTexture(image.texture);
+    this.#images.delete(id);
   }
 
-  /** Draws every surface that changed. Returns how many, and the brightness asked for. */
+  /** Draws every surface that changed. */
   draw(
     pixelRatio: number,
     spaces: Spaces,
-    layers: readonly Layer[] | undefined,
+    layers: readonly Layer[],
     frames: readonly SurfaceFrame[],
-  ): { drew: number; luma: number[] } {
-    if (layers) this.#layers = layers;
-    for (const frame of frames) {
-      const surface = this.#surfaces.get(frame.id);
-      if (surface) surface.frame = frame;
-    }
-    const luma: number[] = [];
+  ): void {
+    this.#clock++;
+    this.#layers = layers;
+    for (const frame of frames) this.#surfaces.get(frame.id)!.frame = frame;
     const drawn: { surface: Surface; row: number; width: number; height: number }[] = [];
     let row = 0;
     const present = () => {
       if (drawn.length === 0) return;
+      // Chrome draws nothing straight from this canvas once the GPU has been away.
       const bitmap = this.#canvas.transferToImageBitmap();
       for (const { surface, row: from, width, height } of drawn) {
-        if (surface.canvas.width !== width || surface.canvas.height !== height) {
-          surface.canvas.width = width;
-          surface.canvas.height = height;
-          surface.context.globalCompositeOperation = "copy";
+        const { canvas, context } = surface;
+        if (canvas.width !== width || canvas.height !== height) {
+          canvas.width = width;
+          canvas.height = height;
         }
-        surface.context.drawImage(bitmap, 0, from, width, height, 0, 0, width, height);
+        context.globalCompositeOperation = "copy";
+        context.drawImage(bitmap, 0, from, width, height, 0, 0, width, height);
       }
       bitmap.close();
       drawn.length = 0;
       row = 0;
     };
 
-    let drew = 0;
-    for (const [index, layer] of this.#layers.entries()) {
+    for (const [index, layer] of layers.entries()) {
       if (layer.kind !== "glass") continue;
       const surface = this.#surfaces.get(layer.surface);
       const frame = surface?.frame;
@@ -259,14 +282,17 @@ export class Renderer {
         // Tall enough for the next frame to be handed over at once.
         this.#canvas.height = Math.max(Math.min(2 * this.#canvas.height, 2048), tall);
       }
-      this.#surface(surface, frame, pieces, area, pixelRatio, row, luma);
+      this.#surface(surface, frame, pieces, area, pixelRatio, row);
       drawn.push({ surface, row, width, height });
       row += height;
-      drew++;
     }
     present();
     this.#pool.sweep();
-    return { drew, luma };
+    for (const surface of this.#surfaces.values())
+      if (surface.output && this.#clock - surface.outputUsed > keptFor) {
+        deleteTarget(this.#gl, surface.output);
+        surface.output = null;
+      }
   }
 
   /** What the page shows in `area` (viewport pixels) under a layer, back to front. */
@@ -302,8 +328,8 @@ export class Renderer {
       sign(piece.rect);
       if (piece.clip !== area) sign(piece.clip);
     };
-    const self = this.#layers[index]!;
-    const viewer = self.kind === "glass" ? self.surface : 0;
+    const self = this.#layers[index] as Extract<Layer, { kind: "glass" }>;
+    const viewer = self.surface;
     for (const [below, layer] of this.#layers.slice(0, index).entries()) {
       if (layer.kind === "glass") {
         const under = this.#surfaces.get(layer.surface);
@@ -312,12 +338,12 @@ export class Renderer {
         const rect = { x, y, width: width * scaleX, height: height * scaleY };
         if (isEmpty(intersect(rect, area))) continue;
         if (!under.output) this.#keep(under, below, spaces, pixelRatio);
+        under.outputUsed = this.#clock;
         const { texture } = under.output!;
         const source = [0, 0, 1, 1];
         add(
           {
             texture,
-            straight: false,
             source,
             rect,
             clip: area,
@@ -342,6 +368,7 @@ export class Renderer {
       }
       if (isEmpty(clip) || opacity <= 0) continue;
       for (const placed of layer.images) {
+        if (placed.density && placed.density !== self.density) continue;
         const frost = layer.frost && {
           ...layer.frost,
           radius: layer.frost.radius * spaces[layer.space * spaceSize + 2]!,
@@ -353,7 +380,6 @@ export class Renderer {
         add(
           {
             texture: image.texture,
-            straight: image.straight,
             source: [u, v, 1 - 2 * u, 1 - 2 * v],
             rect: place(layer.space, placed),
             clip,
@@ -378,7 +404,7 @@ export class Renderer {
     surface.output = createTarget(this.#gl, width, height);
     const area = backdropArea(frame, pixelRatio);
     const pieces = this.#pieces(index, spaces, area, [], pixelRatio);
-    this.#surface(surface, frame, pieces, area, pixelRatio, -1, []);
+    this.#surface(surface, frame, pieces, area, pixelRatio, -1);
   }
 
   #surface(
@@ -388,7 +414,6 @@ export class Renderer {
     area: Rect,
     pixelRatio: number,
     row: number,
-    luma: number[],
   ): void {
     const gl = this.#gl;
     const recipe = frame.recipe;
@@ -479,7 +504,7 @@ export class Renderer {
       ),
       uTintOut: frame.dark ? 0 : 1,
     };
-    if (frame.meter) luma.push(frame.id, this.#brightness(backdrop, boxes, shapes, uniforms.uMap));
+    if (frame.meter) this.#measure(frame.id, backdrop, boxes, shapes, uniforms.uMap);
 
     const outWidth = Math.round(frame.width * pixelRatio);
     const outHeight = Math.round(frame.height * pixelRatio);
@@ -504,18 +529,29 @@ export class Renderer {
     if (row < 0) return;
     // The canvas counts rows from the bottom.
     const bottom = this.#canvas.height - row - outHeight;
+    const canvas = [this.#canvas.width, this.#canvas.height] as const;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.viewport(0, 0, this.#canvas.width, this.#canvas.height);
-    this.#glass.draw({
-      ...uniforms,
-      uTarget: [this.#canvas.width, this.#canvas.height],
-      uRect: [0, bottom, outWidth, outHeight],
-      uFragment: [pixel, -pixel, -frame.originX, (bottom + outHeight) * pixel - frame.originY],
-    });
+    gl.viewport(0, 0, ...canvas);
+    if (surface.output) {
+      gl.bindTexture(gl.TEXTURE_2D, surface.output.texture);
+      this.#tile.draw({
+        uTarget: canvas,
+        uRect: [0, bottom, outWidth, outHeight],
+        uSource: [0, 1, 1, -1],
+        uClip: [outWidth / 2, bottom + outHeight / 2, outWidth, outHeight],
+        uClipRadius: 0,
+        uOpacity: 1,
+      });
+    } else
+      this.#glass.draw({
+        ...uniforms,
+        uTarget: canvas,
+        uRect: [0, bottom, outWidth, outHeight],
+        uFragment: [pixel, -pixel, -frame.originX, (bottom + outHeight) * pixel - frame.originY],
+      });
     gl.enable(gl.BLEND);
     const scale = pixelRatio / frame.scaleX;
     const from = { x: frame.x, y: frame.y + (bottom + outHeight) / scale };
-    const canvas = [this.#canvas.width, this.#canvas.height] as const;
     for (const piece of pieces) if (piece.front) this.#piece(piece, from, scale, -scale, canvas);
   }
 
@@ -563,7 +599,6 @@ export class Renderer {
       uTarget: target,
       uRect: boxIn(piece, origin, scaleX, scaleY),
       uSource: piece.source,
-      uStraight: piece.straight ? 1 : 0,
       ...clipIn(piece, origin, scaleX, scaleY),
       uOpacity: piece.opacity,
     });
@@ -593,13 +628,14 @@ export class Renderer {
     }
   }
 
-  /** The average brightness under the glass itself, 0 to 1, read from its backdrop's softest level. */
-  #brightness(
+  /** Asks for the brightness under the glass itself, from its backdrop's softest level. */
+  #measure(
+    id: number,
     target: Target,
     boxes: Float32Array,
     count: number,
     [scaleX, scaleY, x, y]: readonly [number, number, number, number],
-  ): number {
+  ): void {
     const gl = this.#gl;
     const level = target.levels - 1;
     const [wide, tall] = [target.width >> level || 1, target.height >> level || 1];
@@ -615,16 +651,43 @@ export class Renderer {
     const row = Math.min(tall - 1, Math.max(0, Math.round(top * tall)));
     const width = Math.max(1, Math.min(wide, Math.round(right * wide)) - column);
     const height = Math.max(1, Math.min(tall, Math.round(bottom * tall)) - row);
-    const pixels = new Uint8Array(width * height * 4);
+    const bytes = width * height * 4;
+    const buffer = gl.createBuffer();
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
+    gl.bufferData(gl.PIXEL_PACK_BUFFER, bytes, gl.STREAM_READ);
     gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffers[level]!);
-    gl.readPixels(column, row, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-    let sum = 0;
-    let covered = 0;
-    for (let index = 0; index < pixels.length; index += 4) {
-      sum += 0.2126 * pixels[index]! + 0.7152 * pixels[index + 1]! + 0.0722 * pixels[index + 2]!;
-      covered += pixels[index + 3]!;
+    gl.readPixels(column, row, width, height, gl.RGBA, gl.UNSIGNED_BYTE, 0);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    const done = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)!;
+    this.#readings.push({ id, buffer, bytes, done });
+  }
+
+  /** Whether brightness that was asked for is still to come. */
+  get measuring(): boolean {
+    return this.#readings.length > 0;
+  }
+
+  /** The brightness that has come in since last time, 0 to 1, by surface. */
+  *measured(): Generator<readonly [id: number, luma: number]> {
+    const gl = this.#gl;
+    while (this.#readings[0]) {
+      const { id, buffer, bytes, done } = this.#readings[0];
+      if (gl.getSyncParameter(done, gl.SYNC_STATUS) !== gl.SIGNALED) return;
+      this.#readings.shift();
+      const pixels = new Uint8Array(bytes);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
+      gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, pixels);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      gl.deleteBuffer(buffer);
+      gl.deleteSync(done);
+      let sum = 0;
+      let covered = 0;
+      for (let index = 0; index < bytes; index += 4) {
+        sum += 0.2126 * pixels[index]! + 0.7152 * pixels[index + 1]! + 0.0722 * pixels[index + 2]!;
+        covered += pixels[index + 3]!;
+      }
+      yield [id, covered > 0 ? sum / covered : 1];
     }
-    return covered > 0 ? sum / covered : 1;
   }
 }
 
@@ -657,22 +720,7 @@ const clipIn = ({ clip, clipRadius }: Piece, origin: Origin, scaleX: number, sca
 });
 
 /** Stands in for the picture of something that has none. */
-const nothing: Image = { texture: null, version: 0, straight: false, width: 1, height: 1 };
-
-const blank = (
-  id: number,
-  canvas: OffscreenCanvas,
-  context: OffscreenCanvasRenderingContext2D,
-): Surface => ({
-  id,
-  canvas,
-  context,
-  signature: [],
-  measured: false,
-  frame: null,
-  output: null,
-  version: 0,
-});
+const nothing: Image = { texture: null, version: 0, width: 1, height: 1 };
 
 /** Differences too small to see don't count. */
 const near = (value: number): number => Math.round(value * 64);

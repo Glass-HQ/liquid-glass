@@ -2,13 +2,16 @@
 
 export type Uniforms = Record<string, number | readonly number[] | Float32Array>;
 
+/** Compiles while the page goes on: `ready` says when it is done. */
 export class Program {
   readonly #gl: WebGL2RenderingContext;
   readonly #program: WebGLProgram;
-  readonly #uniforms = new Map<string, { location: WebGLUniformLocation; type: number }>();
+  readonly #parallel: KHR_parallel_shader_compile | null;
+  #uniforms: Map<string, { location: WebGLUniformLocation; type: number }> | undefined;
 
   constructor(gl: WebGL2RenderingContext, vertex: string, fragment: string) {
     this.#gl = gl;
+    this.#parallel = gl.getExtension("KHR_parallel_shader_compile");
     this.#program = gl.createProgram();
     for (const [type, source] of [
       [gl.VERTEX_SHADER, vertex],
@@ -20,21 +23,33 @@ export class Program {
       gl.attachShader(this.#program, shader);
     }
     gl.linkProgram(this.#program);
+  }
+
+  get ready(): boolean {
+    const { COMPLETION_STATUS_KHR: done } = this.#parallel ?? {};
+    return !done || (this.#gl.getProgramParameter(this.#program, done) as boolean);
+  }
+
+  #link() {
+    const gl = this.#gl;
     if (!gl.getProgramParameter(this.#program, gl.LINK_STATUS)) {
       const logs = gl.getAttachedShaders(this.#program)!.map((it) => gl.getShaderInfoLog(it));
       throw new Error(`Shader failed: ${logs.join(" ")} ${gl.getProgramInfoLog(this.#program)}`);
     }
+    const uniforms = new Map<string, { location: WebGLUniformLocation; type: number }>();
     const count = gl.getProgramParameter(this.#program, gl.ACTIVE_UNIFORMS) as number;
     for (let index = 0; index < count; index++) {
       const { name, type } = gl.getActiveUniform(this.#program, index)!;
       const location = gl.getUniformLocation(this.#program, name)!;
-      this.#uniforms.set(name.replace("[0]", ""), { location, type });
+      uniforms.set(name.replace("[0]", ""), { location, type });
     }
+    return uniforms;
   }
 
   /** Draws one rectangle. */
   draw(uniforms: Uniforms): void {
     const gl = this.#gl;
+    this.#uniforms ??= this.#link();
     gl.useProgram(this.#program);
     for (const [name, value] of Object.entries(uniforms)) {
       const uniform = this.#uniforms.get(name);

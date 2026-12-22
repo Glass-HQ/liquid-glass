@@ -6,7 +6,6 @@ import type { Box } from "./css";
 export type Picture = HTMLImageElement;
 
 const loaded = new Map<string, Picture | null>();
-const readable = new Map<string, boolean>();
 const warned = new Set<string>();
 let onLoad: () => void = () => {};
 
@@ -27,36 +26,50 @@ export function picture(source: string): Picture | null {
   image.src = source;
   image.decode().then(
     () => {
+      if (!isReadable(image)) return warn(source, "it holds a <foreignObject>");
       loaded.set(source, image);
       onLoad();
     },
-    () => warn(source),
+    () => warn(source, "its server doesn't allow it (CORS)"),
   );
   return null;
 }
 
-function warn(source: string): void {
+function warn(source: string, reason: string): void {
   if (warned.has(source)) return;
   warned.add(source);
   console.warn(
-    `[liquid-glass] This image can't be shown under glass, because its server doesn't allow it ` +
-      `(CORS): ${source.slice(0, 200)}`,
+    `[liquid-glass] This image can't be shown under glass, because ${reason}: ` +
+      source.slice(0, 200),
   );
+}
+
+const readable = new WeakMap<HTMLImageElement, { source: string; ok: boolean }>();
+
+/**
+ * Whether the browser lets a drawing of it be read back. Its address doesn't tell: that may lead
+ * on to another site.
+ */
+function isReadable(image: HTMLImageElement): boolean {
+  const source = image.currentSrc;
+  const known = readable.get(image);
+  if (known?.source === source) return known.ok;
+  const context = new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true })!;
+  context.drawImage(image, 0, 0, 1, 1);
+  let ok = true;
+  try {
+    context.getImageData(0, 0, 1, 1);
+  } catch {
+    ok = false;
+  }
+  readable.set(image, { source, ok });
+  return ok;
 }
 
 /** An `<img>` as a picture. One from another origin is asked for again, with CORS. */
 export function pictureOf(image: HTMLImageElement): Picture | null {
   if (!image.complete || image.naturalWidth === 0) return null;
-  const source = image.currentSrc;
-  let ok = readable.get(source);
-  if (ok === undefined) {
-    ok =
-      image.crossOrigin !== null ||
-      /^(data|blob):/.test(source) ||
-      new URL(source, location.href).origin === location.origin;
-    readable.set(source, ok);
-  }
-  return ok ? image : picture(source);
+  return isReadable(image) ? image : picture(image.currentSrc);
 }
 
 /** Where `object-fit` and `object-position` put a picture in a box. */

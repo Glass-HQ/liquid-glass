@@ -12,7 +12,6 @@ const useDist = process.env.LG_DIST === "1";
 export default defineConfig({
   base: "./",
   plugins: [react()],
-  worker: { format: "es" },
   server: { host: true },
   resolve: {
     dedupe: ["react", "react-dom"],

@@ -46,6 +46,10 @@ Read from the reference app: its layer trees (`tree.mjs`), its stills and its fi
 - While it opens, the button and the menu are one shape because their distance field is blurred (0, 20,
   0), not because of a melting radius. The list itself is bent as well, which a page can't do to its
   elements.
+- From a bar's button, all of the glass that the button shares turns into the menu, and the bar's other
+  glass stays. The menu keeps to that glass: centred on its button if the glass is wider than the
+  menu, else at the edge it opens from. What was on it shrinks slower than the glass, which cuts it
+  off.
 - A submenu is as wide as its menu. Its title keeps the layout of the row it came from, whatever the
   rows below it make room for. The menu behind it shrinks to .97 and fades to half.
 

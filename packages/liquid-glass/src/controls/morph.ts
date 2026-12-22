@@ -1,7 +1,7 @@
 /**
  * How a menu opens: the button's glass and the menu's are one drop that flows from one shape into
  * the other. Two shapes that melt together: the menu growing out of the button, and the button
- * shrinking into a dot on its way to the menu.
+ * shrinking into a dot on its way to the menu. A bar's button takes the whole bar along.
  */
 
 import type { Engine } from "../scene/engine";
@@ -11,12 +11,16 @@ import type { Box } from "../optics/area";
 import { at, mixRecipes, outset } from "../optics/recipe";
 import { clamp, mix, reducedMotion, Spring } from "../motion/spring";
 import type { Timing } from "../motion/spring";
-import { Cut } from "./cut";
+import { cut, softened } from "./cut";
+import { boxAround, glassOf } from "./pieces";
+import type { Source } from "./pieces";
 
 const { max, min } = Math;
 
 const opens: Timing = [0.35, 0.75];
 const closes: Timing = [0.49, 0.8];
+
+const nothing = () => null;
 
 const centreOf = ({ x, y, width, height }: Box) => ({ x: x + width / 2, y: y + height / 2 });
 
@@ -76,50 +80,59 @@ export interface MorphParts {
   /** The menu's glass, already where the open menu belongs. */
   readonly surface: Surface;
   readonly list: HTMLElement;
-  /** What it opens from, if that is a button: its own glass flows into the menu. */
-  readonly button: HTMLElement | undefined;
+  /** What it opens from. If that is glass, it flows into the menu. */
+  readonly source: Source;
   readonly radius: number;
 }
 
 export class Morph {
   readonly #engine: Engine;
   readonly #parts: MorphParts;
-  readonly #cut: Cut;
   readonly #menu = new Blob();
   readonly #face = new Blob();
-  /** How much of the menu's and of the button's content shows. */
+  /** How much of the menu's and of the source's content shows. */
   readonly #shown = new Spring(0, opens);
   readonly #faceShown = new Spring(1, opens);
   readonly #soft = new Spring(0, [0.07, 1]);
   readonly #blur = new Spring(0, [0.21, 1]);
   readonly #zoom = new Spring(1, [0.21, 1]);
-  /** From the menu's glass to the button's. */
+  /** From the menu's glass to the source's. */
   readonly #glass = new Spring(0, [0.35, 0.85]);
-  readonly #buttonGlass: Surface | undefined;
-  readonly #undrive: (() => void) | undefined;
-  /** The menu and what it grows from, in the viewport. */
+  readonly #undrive: readonly (() => void)[];
+  /** The menu and the glass it grows from, in the viewport. */
   #to: Box;
-  #from: Box;
+  #from!: Box;
+  /** The source's faces before they move, and the box around them. */
+  #homes!: readonly Box[];
+  #around!: Box;
   #time = 0;
   #later: { at: number; run: () => void }[] = [];
   #open = false;
   #done: (() => void) | undefined;
 
-  constructor(engine: Engine, parts: MorphParts, menu: Box, from: Box) {
+  constructor(engine: Engine, parts: MorphParts, menu: Box) {
     this.#engine = engine;
     this.#parts = parts;
-    this.#cut = new Cut(parts.list);
     this.#to = menu;
-    this.#from = from;
-    const { button } = parts;
-    if (button) {
-      this.#buttonGlass = engine.surfaceOf(button);
-      this.#undrive = engine.drive(button);
-      // The menu's glass covers the button, so it shows the button's face on top.
-      engine.roles.set(button, { only: parts.surface.id, front: true, sharp: true });
-    }
+    this.#measure();
+    const { faces } = parts.source;
+    this.#undrive = faces.map((face) => engine.drive(face));
+    // The menu's glass covers the button, so it shows the button's face on top.
+    for (const face of faces) engine.roles.set(face, { only: parts.surface.id, front: true });
     this.#menu.jump(this.#collapsed());
     this.#face.jump(this.#source());
+  }
+
+  /** Finds where the source is when it isn't on its way into the menu. */
+  #measure(): void {
+    const { source } = this.#parts;
+    const { faces } = source;
+    const moved = faces.map(({ style }) => style.transform);
+    for (const { style } of faces) style.transform = "";
+    this.#homes = faces.map(boxOf);
+    this.#around = boxAround(faces);
+    this.#from = glassOf(source);
+    for (const [i, { style }] of faces.entries()) style.transform = moved[i]!;
   }
 
   #collapsed(): BlobState {
@@ -165,16 +178,10 @@ export class Morph {
 
   /** `menu` is where the menu is by now. */
   close(done: () => void, menu: Box): void {
-    const { button, list } = this.#parts;
+    const { source, list } = this.#parts;
     this.#done = done;
     this.#to = menu;
-    if (button?.isConnected) {
-      // Where the button would be if it weren't on its way into the menu.
-      const { transform } = button.style;
-      button.style.transform = "";
-      this.#from = boxOf(button);
-      button.style.transform = transform;
-    }
+    if (source.faces[0]!.isConnected) this.#measure();
     // Under a submenu it is dimmed already.
     this.#shown.value = min(this.#shown.value, Number(list.style.opacity || 1));
     this.#go(false, closes);
@@ -235,10 +242,9 @@ export class Morph {
     this.#time += dt;
     while (this.#later[0] && this.#later[0].at <= this.#time) this.#later.shift()!.run();
     if (this.#later.length > 0) moving = true;
-    const glass = this.#buttonGlass;
-    // Each glass goes only when the other is there.
-    if (glass && surface.shown && (this.#open || moving)) glass.look = () => null;
     if (moving) {
+      const { surface: glass, faces } = this.#parts.source;
+      for (const face of faces) glass?.away.add(face);
       this.#place();
       return true;
     }
@@ -246,8 +252,7 @@ export class Morph {
       this.#parts.list.style.cssText = "";
       return false;
     }
-    if (glass) glass.look = undefined;
-    if (glass && !glass.shown) return true;
+    surface.look = nothing;
     this.#finish();
     return false;
   };
@@ -267,10 +272,11 @@ export class Morph {
   }
 
   #place(): void {
-    const { list, button } = this.#parts;
+    const { list, source } = this.#parts;
+    const faceShown = String(clamp(this.#faceShown.value));
     if (reducedMotion()) {
       list.style.opacity = String(clamp(this.#shown.value));
-      if (button) button.style.opacity = String(clamp(this.#faceShown.value));
+      for (const { style } of source.faces) style.opacity = faceShown;
       return;
     }
     const box = this.#menu.box;
@@ -284,18 +290,35 @@ export class Morph {
     list.style.transformOrigin = "0 0";
     list.style.transform = `translate(${x}px, ${y}px) scale(${size})`;
     const local = { ...box, x: box.x - this.#to.x, y: box.y - this.#to.y };
-    this.#cut.to({ box: local, radius: this.#menu.corner }, { x, y }, size, this.#open);
+    const shape = softened({ box: local, radius: this.#menu.corner }, this.#soft.value);
+    cut(list, shape, { x, y }, size);
     list.style.opacity = String(clamp(this.#shown.value));
     const blur = this.#blur.value + 4 * max(0, 1 - this.#shown.value);
     list.style.filter = blur > 0.05 ? `blur(${blur / size}px)` : "";
-    if (!button) return;
-    const face = centreOf(this.#face.box);
-    const home = centreOf(this.#from);
-    const shrunk = this.#face.box.width / (this.#from.width || 1);
-    button.style.transform = `translate(${face.x - home.x}px, ${face.y - home.y}px) scale(${shrunk})`;
-    button.style.opacity = String(clamp(this.#faceShown.value));
-    const soft = 4 * max(0, 1 - this.#faceShown.value);
-    button.style.filter = soft > 0.05 ? `blur(${soft}px)` : "";
+    // The faces shrink together, towards their middle, and the drop closes in on them faster.
+    const drop = softened({ box: this.#face.box, radius: this.#face.corner }, this.#soft.value);
+    const now = centreOf(this.#face.box);
+    const before = centreOf(this.#from);
+    const shrunk = this.#shrunk;
+    const soft = (4 * max(0, 1 - this.#faceShown.value)) / shrunk;
+    for (const [i, face] of source.faces.entries()) {
+      const home = this.#homes[i]!;
+      const corner = {
+        x: now.x + (home.x - before.x) * shrunk,
+        y: now.y + (home.y - before.y) * shrunk,
+      };
+      const dx = corner.x - home.x + (home.width * (shrunk - 1)) / 2;
+      const dy = corner.y - home.y + (home.height * (shrunk - 1)) / 2;
+      face.style.transform = `translate(${dx}px, ${dy}px) scale(${shrunk})`;
+      face.style.opacity = faceShown;
+      face.style.filter = soft > 0.05 ? `blur(${soft}px)` : "";
+      cut(face, drop, corner, (shrunk * home.width) / face.offsetWidth);
+    }
+  }
+
+  /** The size of the source's faces, of what it was. */
+  get #shrunk(): number {
+    return max(1e-3, this.#face.scale.value);
   }
 
   readonly #look = (place: Place, surface: Surface): Look => {
@@ -319,35 +342,38 @@ export class Morph {
       const whole = shapeOf({ x: 0, y: 0, width, height }, this.#parts.radius);
       return { box, recipe, shapes: Float32Array.from(whole) };
     }
-    const glass = this.#buttonGlass ?? surface;
-    const small = glass.recipe(min(this.#from.width, this.#from.height), devicePixelRatio);
+    const { surface: glass, faces } = this.#parts.source;
+    const small = (glass ?? surface).recipe(
+      min(this.#from.width, this.#from.height),
+      devicePixelRatio,
+    );
     const shapes = shapeOf(local(this.#menu.box), this.#menu.corner);
-    if (this.#buttonGlass) {
+    if (glass) {
       // The button may still be springing back from the press, and the drop goes along with it.
-      const { button } = this.#parts;
-      const now = boxOf(button!);
+      const now = boxAround(faces);
       const face = this.#face.box;
-      const sprung = now.width / face.width;
+      const sprung = now.width / (this.#around.width * this.#shrunk);
       const middle = centreOf(now);
       const [width, height] = [face.width * sprung, face.height * sprung];
       const drop = { x: middle.x - width / 2, y: middle.y - height / 2, width, height };
       shapes.push(...shapeOf(local(drop), this.#face.corner * sprung));
     }
     const recipe = mixRecipes(menu, small, clamp(this.#glass.value)).slice();
-    // With no button of glass to turn back into, it goes as it came: out of nothing.
-    if (!this.#buttonGlass) recipe[at.opacity] = clamp(this.#shown.value * 4);
+    // With no glass to turn back into, it goes as it came: out of nothing.
+    if (!glass) recipe[at.opacity] = clamp(this.#shown.value * 4);
     return { box, recipe, shapes: Float32Array.from(shapes), soft: this.#soft.value };
   };
 
   /** Gives the button back. */
   #finish(): void {
-    const { button } = this.#parts;
-    if (button) {
-      button.style.transform = button.style.opacity = button.style.filter = "";
-      this.#engine.roles.delete(button);
+    const { faces, surface } = this.#parts.source;
+    for (const face of faces) {
+      for (const name of ["transform", "opacity", "filter", "clipPath"] as const)
+        face.style[name] = "";
+      this.#engine.roles.delete(face);
+      surface?.away.delete(face);
     }
-    if (this.#buttonGlass) this.#buttonGlass.look = undefined;
-    this.#undrive?.();
+    for (const undo of this.#undrive) undo();
     this.#done?.();
   }
 

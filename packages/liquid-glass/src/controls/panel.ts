@@ -8,7 +8,7 @@ import { at, outset } from "../optics/recipe";
 import { clamp, mix, Spring } from "../motion/spring";
 import type { Timing } from "../motion/spring";
 import type { Point } from "../motion/flex";
-import { Cut } from "./cut";
+import { cut } from "./cut";
 import type { Shape } from "./cut";
 
 interface Shown extends Shape {
@@ -19,7 +19,6 @@ abstract class Panel {
   protected readonly engine: Engine;
   protected readonly surface: Surface;
   protected readonly list: HTMLElement;
-  readonly #cut: Cut;
   /** Where it belongs, and its size. */
   protected box: Box;
   #leaving = false;
@@ -29,7 +28,6 @@ abstract class Panel {
     this.engine = engine;
     this.surface = surface;
     this.list = list;
-    this.#cut = new Cut(list);
     this.box = box;
     surface.look = this.#look;
   }
@@ -56,7 +54,7 @@ abstract class Panel {
 
   /** Keeps the list, drawn at `at`, inside the glass. */
   protected cut(at: Point, scale: number): void {
-    this.#cut.to(this.shown(), at, scale, !this.#leaving);
+    cut(this.list, this.shown(), at, scale);
   }
 
   protected readonly step = (dt: number): boolean => {

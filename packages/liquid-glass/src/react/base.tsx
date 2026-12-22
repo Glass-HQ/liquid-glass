@@ -120,21 +120,29 @@ export interface Glass {
 export function useGlass(
   host: RefObject<HTMLElement | null>,
   { interactive, ...options }: SurfaceOptions & { readonly interactive?: boolean | undefined },
-  pieces?: Pieces,
+  /** The pieces it falls into, all with its corners. By default it is one. */
+  split?: (host: HTMLElement) => readonly Piece[],
 ): Glass {
   const group = useContext(GroupContext);
   // What opens from a group, such as a dialog, renders outside it: glass of its own.
   const grouped = () => group !== null && host.current!.closest("[data-lg-group]") !== null;
+  const radius = useLatest(options.radius);
+  const piecesOf =
+    (element: HTMLElement): Pieces =>
+    () =>
+      (split?.(element) ?? [{ elements: [element] }]).map((piece) => ({
+        ...piece,
+        radius: radius.current,
+      }));
   const own = useSurface(
     host,
     options,
-    (surface) => (pieces ? drawPieces(surface, pieces, 0) : undefined),
+    (surface) => (split ? drawPieces(surface, piecesOf(surface.host), 0) : undefined),
     () => !grouped(),
   );
-  const radius = useLatest(options.radius);
   useLayoutEffect(() => {
     if (!group || !grouped()) return;
-    const part = pieces ?? (() => [{ elements: [host.current!], radius: radius.current }]);
+    const part = piecesOf(host.current!);
     group.pieces.add(part);
     theEngine().invalidate();
     return () => {

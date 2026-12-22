@@ -22,6 +22,8 @@ import {
   GlassSwitch,
   GlassTab,
   GlassTabBar,
+  GlassToolbar,
+  GlassToolbarButton,
 } from "@glass-hq/liquid-glass/react";
 
 const keys = new URLSearchParams(location.search);
@@ -166,13 +168,54 @@ function Controls() {
   );
 }
 
+const icons: Record<string, ReactNode> = {
+  star: <path d={star} />,
+  ellipsis: [5, 12, 19].map((x) => <circle key={x} cx={x} cy="12" r="2" />),
+  heart: <path d="M12 21C5 16 2 12.5 2 8.5A5 5 0 0 1 12 6a5 5 0 0 1 10 2.5C22 12.5 19 16 12 21z" />,
+};
+
+/** Buttons on one piece of glass, "star,ellipsis,heart". A menu opens from each ellipsis. */
+const Tools = ({ items, style }: { items: string; style: CSSProperties }) => (
+  <GlassToolbar style={{ ...style, justifyContent: "space-around" }}>
+    {items.split(",").map((name) => {
+      const icon = (
+        <svg viewBox="0 0 24 24" width="22" fill="currentColor" aria-hidden="true">
+          {icons[name]}
+        </svg>
+      );
+      if (name !== "ellipsis") return <GlassToolbarButton key={name}>{icon}</GlassToolbarButton>;
+      return (
+        <GlassMenu key={name}>
+          <GlassMenuTrigger render={<GlassToolbarButton />}>{icon}</GlassMenuTrigger>
+          <GlassMenuPopup>
+            <GlassMenuItem icon={line("M8 8h12v12H8zM4 16V4h12")}>Copy</GlassMenuItem>
+            <GlassMenuItem icon={line("M12 15V3m-4 4 4-4 4 4M5 11v10h14V11")}>Share</GlassMenuItem>
+          </GlassMenuPopup>
+        </GlassMenu>
+      );
+    })}
+  </GlassToolbar>
+);
+
+function Toolbars() {
+  const items = option("ITEMS", "star,ellipsis,heart");
+  return (
+    <>
+      <Tools items={items} style={at(16, 62, items.split(",").length * 56 - 6, 44)} />
+      <Tools items="ellipsis" style={at(342, 62, 44, 44)} />
+    </>
+  );
+}
+
 function Page() {
   return (
     <GlassProvider material={material}>
       <img id="backdrop" alt="" src={backdrop} />
-      {{ controls: <Controls />, bar: <Segments glass style={at(108, 60.33, 186)} /> }[
-        option("SCENE", "glass")
-      ] ?? <Pieces />}
+      {{
+        controls: <Controls />,
+        bar: <Segments glass style={at(108, 60.33, 186)} />,
+        toolbar: <Toolbars />,
+      }[option("SCENE", "glass")] ?? <Pieces />}
     </GlassProvider>
   );
 }

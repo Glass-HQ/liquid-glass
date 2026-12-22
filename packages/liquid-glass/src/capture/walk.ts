@@ -22,10 +22,11 @@ import {
 } from "./css";
 import type { Box, Radii } from "./css";
 import { isGradient, paintGradient } from "./gradient";
+import { isOpen, sizeOf } from "./live";
 import type { LiveElement } from "./live";
 import { drawing, fitted, picture, pictureOf } from "./pictures";
 import type { Space, SpaceMap } from "./spaces";
-import type { Frost } from "../protocol";
+import type { Frost } from "../render/page";
 
 export type Paint = OffscreenCanvasRenderingContext2D;
 
@@ -42,12 +43,10 @@ export interface Scope {
   /** Only shown to this glass, or to every glass but this one. */
   readonly only: number;
   readonly except: number;
-  /** Drawn over the one glass that shows it, instead of behind it. */
+  /** Drawn over the one glass that shows it, instead of behind it, and as sharp as the display. */
   readonly front: boolean;
   /** Bent by this lens as its own content, apart from what is behind it. */
   readonly content: number;
-  /** Seen close up by a lens, so drawn at the display's own resolution. */
-  readonly sharp: boolean;
 }
 
 /** One thing the page paints. Its box and its drawing are in the pixels of its space. */
@@ -68,6 +67,8 @@ export interface Item extends Scope {
 export interface GlassItem {
   readonly kind: "glass";
   readonly surface: number;
+  /** What it moves along with. */
+  readonly space: Space;
 }
 
 /** What the walk needs to know about the glass on the page. */
@@ -78,7 +79,7 @@ export interface Glass {
 }
 
 /** What a part of a control is to its lens. */
-export type Role = Partial<Pick<Scope, "only" | "except" | "front" | "content" | "sharp">>;
+export type Role = Partial<Pick<Scope, "only" | "except" | "front" | "content">>;
 
 export interface WalkInput {
   readonly root: Element;
@@ -141,7 +142,6 @@ export class Walk {
       except: 0,
       front: false,
       content: 0,
-      sharp: false,
       zoom: 1,
       angle: 0,
       decorations: [],
@@ -328,7 +328,7 @@ export class Walk {
     if (size) return;
     if (style.display !== "contents" && visible) this.#box(element, rect, style, state, entries);
     // Glass lies on its element's background, under everything in it.
-    if (glass) entries.push({ kind: "glass", surface: glass.id });
+    if (glass) entries.push({ kind: "glass", surface: glass.id, space });
     if (visible && style.display === "list-item")
       this.#marker(element, rect, style, state, entries);
     if (visible) this.#pseudo(element, "::before", rect, style, state, entries);
@@ -719,9 +719,8 @@ export class Walk {
     state: State,
     entries: Entry[],
   ): void {
-    const width = element instanceof HTMLVideoElement ? element.videoWidth : element.width;
-    const height = element instanceof HTMLVideoElement ? element.videoHeight : element.height;
-    if (width === 0 || height === 0 || !this.#near(rect, state.space)) return;
+    const { width, height } = sizeOf(element);
+    if (width === 0 || height === 0 || !isOpen(element) || !this.#near(rect, state.space)) return;
     const content = this.#content(rect, style, state.zoom);
     const { space } = state;
     const radius = Math.max(0, ...radiiOf(style, rect, state.zoom).map(([x]) => x));
@@ -805,7 +804,7 @@ export class Walk {
 const unchanged = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
 const blurSides = { top: 1, right: 2, bottom: 3, left: 4 } as const;
 
-const scope = ({ space, cuts, opacity, only, except, front, content, sharp }: Scope): Scope => ({
+const scope = ({ space, cuts, opacity, only, except, front, content }: Scope): Scope => ({
   space,
   cuts,
   opacity,
@@ -813,7 +812,6 @@ const scope = ({ space, cuts, opacity, only, except, front, content, sharp }: Sc
   except,
   front,
   content,
-  sharp,
 });
 
 /** Without the noise of measuring something that is scaled, which would pass for a change. */

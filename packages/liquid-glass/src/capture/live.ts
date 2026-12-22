@@ -4,14 +4,14 @@
  * canvas doesn't tell, so it is looked at every frame.
  */
 
-import type { ToWorker } from "../protocol";
+import type { Renderer } from "../render/renderer";
 
 export type LiveElement = HTMLVideoElement | HTMLCanvasElement;
 
 interface Watched {
   readonly id: number;
-  /** Shown since the last one was sent. */
-  picture: ImageBitmap | VideoFrame | undefined;
+  /** Shows something the renderer doesn't have yet. */
+  fresh: boolean;
   callback: number;
 }
 
@@ -20,15 +20,22 @@ let ids = 0;
 /** A number for a picture the renderer keeps. */
 export const newId = (): number => ++ids;
 
+const sourceOf = (element: LiveElement) =>
+  element instanceof HTMLVideoElement ? element.currentSrc : "";
+/** What may not be read, because it shows something of another site. */
+const closed = new WeakMap<LiveElement, string>();
+
+/** Whether glass may show it. */
+export const isOpen = (element: LiveElement): boolean => closed.get(element) !== sourceOf(element);
+
 export class Live {
-  readonly #post: (message: ToWorker, transfer?: Transferable[]) => void;
+  readonly #renderer: Renderer;
   /** Called when a video shows its next picture. */
   readonly #changed: () => void;
   readonly #watched = new Map<LiveElement, Watched>();
-  #scratch: OffscreenCanvas | undefined;
 
-  constructor(post: (message: ToWorker, transfer?: Transferable[]) => void, changed: () => void) {
-    this.#post = post;
+  constructor(renderer: Renderer, changed: () => void) {
+    this.#renderer = renderer;
     this.#changed = changed;
   }
 
@@ -46,23 +53,14 @@ export class Live {
     const gone = new Set(this.#watched.keys());
     for (const element of elements) {
       if (gone.delete(element) || this.#watched.has(element)) continue;
-      const watched: Watched = { id: newId(), picture: undefined, callback: 0 };
+      const watched: Watched = { id: newId(), fresh: true, callback: 0 };
       this.#watched.set(element, watched);
       if (element instanceof HTMLVideoElement) {
-        watched.picture = this.#copy(element);
+        watched.fresh = element.readyState >= element.HAVE_CURRENT_DATA;
         this.#follow(element, watched);
       }
     }
-    if (gone.size === 0) return;
-    const dropped: number[] = [];
-    for (const element of gone) {
-      const { id, picture, callback } = this.#watched.get(element)!;
-      if (element instanceof HTMLVideoElement) element.cancelVideoFrameCallback(callback);
-      picture?.close();
-      dropped.push(id);
-      this.#watched.delete(element);
-    }
-    this.#post({ type: "drop", ids: dropped });
+    for (const element of gone) this.#drop(element);
   }
 
   /** The renderer lost its pictures: the next `watch` starts over. */
@@ -70,38 +68,47 @@ export class Live {
     this.watch([]);
   }
 
-  /** Sends what changed. */
+  /** Hands over what changed. */
   send(): void {
     for (const [element, watched] of this.#watched) {
-      const image = element instanceof HTMLCanvasElement ? this.#copy(element) : watched.picture;
-      if (!image) continue;
-      watched.picture = undefined;
-      const drawn = image instanceof ImageBitmap;
-      this.#post({ type: "image", id: watched.id, image, drawn }, [image]);
+      if (!watched.fresh) continue;
+      watched.fresh = element instanceof HTMLCanvasElement;
+      // It may have been emptied since the page was looked at.
+      const { width, height } = sizeOf(element);
+      if (width === 0 || height === 0) continue;
+      try {
+        this.#renderer.setImage(watched.id, element, width, height);
+      } catch (error) {
+        if (!(error instanceof DOMException && error.name === "SecurityError")) throw error;
+        closed.set(element, sourceOf(element));
+        this.#drop(element);
+        console.warn(
+          "[liquid-glass] This can't be shown under glass, because it shows something of another " +
+            "site that doesn't allow it (CORS). Set `crossorigin` where that is loaded:",
+          element,
+        );
+      }
     }
+  }
+
+  #drop(element: LiveElement): void {
+    const { id, callback } = this.#watched.get(element)!;
+    if (element instanceof HTMLVideoElement) element.cancelVideoFrameCallback(callback);
+    this.#renderer.dropImage(id);
+    this.#watched.delete(element);
   }
 
   #follow(video: HTMLVideoElement, watched: Watched): void {
     watched.callback = video.requestVideoFrameCallback(() => {
-      watched.picture?.close();
-      watched.picture = new VideoFrame(video, { timestamp: 0 });
+      watched.fresh = true;
       this.#follow(video, watched);
       this.#changed();
     });
   }
-
-  /**
-   * What an element shows now; nothing at all if a video has no picture yet. A `VideoFrame` of a
-   * canvas would do, but Safari reads it back from the GPU first.
-   */
-  #copy(element: LiveElement): ImageBitmap {
-    const video = element instanceof HTMLVideoElement;
-    const width = video ? element.videoWidth : element.width;
-    const height = video ? element.videoHeight : element.height;
-    const canvas = (this.#scratch ??= new OffscreenCanvas(1, 1));
-    canvas.width = width;
-    canvas.height = height;
-    canvas.getContext("2d")!.drawImage(element, 0, 0, width, height);
-    return canvas.transferToImageBitmap();
-  }
 }
+
+/** How many pixels it has of its own. */
+export const sizeOf = (element: LiveElement): { width: number; height: number } =>
+  element instanceof HTMLVideoElement
+    ? { width: element.videoWidth, height: element.videoHeight }
+    : { width: element.width, height: element.height };

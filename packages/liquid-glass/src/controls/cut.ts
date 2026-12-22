@@ -8,27 +8,31 @@ export interface Shape {
   readonly radius: number;
 }
 
-export class Cut {
-  readonly #list: HTMLElement;
-  #last: Shape | undefined;
+/** What is left of a shape whose outline is blurred by `soft`. As in `glass.frag`. */
+export function softened({ box, radius }: Shape, soft: number): Shape {
+  const half = Math.min(box.width, box.height) / 2;
+  const round = Math.min(1, radius / (half || 1)) * soft;
+  const by = half - Math.sqrt(Math.max(0, half * half - 1.57 * round * round));
+  return {
+    box: {
+      x: box.x + by,
+      y: box.y + by,
+      width: box.width - 2 * by,
+      height: box.height - 2 * by,
+    },
+    radius: Math.max(0, radius - by),
+  };
+}
 
-  constructor(list: HTMLElement) {
-    this.#list = list;
-  }
-
-  /**
-   * `at` is where the list's corner is and `scale` how large it is drawn, `shape` is in the same
-   * pixels. A busy display shows the glass a frame after the list, so while it `grows` the list
-   * keeps to the shape of the frame before.
-   */
-  to(shape: Shape, at: Point, scale: number, grows: boolean): void {
-    const { box, radius } = (grows && this.#last) || shape;
-    this.#last = shape;
-    const { offsetWidth, offsetHeight, style } = this.#list;
-    const left = (box.x - at.x) / scale;
-    const top = (box.y - at.y) / scale;
-    const right = offsetWidth - left - box.width / scale;
-    const bottom = offsetHeight - top - box.height / scale;
-    style.clipPath = `inset(${top}px ${right}px ${bottom}px ${left}px round ${radius / scale}px)`;
-  }
+/**
+ * `at` is where the list's corner is and `scale` how large it is drawn, `shape` is in the same
+ * pixels.
+ */
+export function cut(list: HTMLElement, { box, radius }: Shape, at: Point, scale: number): void {
+  const { offsetWidth, offsetHeight, style } = list;
+  const left = (box.x - at.x) / scale;
+  const top = (box.y - at.y) / scale;
+  const right = offsetWidth - left - box.width / scale;
+  const bottom = offsetHeight - top - box.height / scale;
+  style.clipPath = `inset(${top}px ${right}px ${bottom}px ${left}px round ${radius / scale}px)`;
 }
