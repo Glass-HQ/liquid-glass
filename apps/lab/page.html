@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width" />
+  <style>
+    body {
+      margin: 0;
+      font:
+        16px/1.5 -apple-system,
+        system-ui;
+      background: #f4f1ea;
+      color: #222;
+    }
+    main {
+      max-width: 640px;
+      margin: 0 auto;
+      padding: 24px 20px 400px;
+    }
+    h1 {
+      font:
+        700 40px/1.1 Georgia,
+        serif;
+      letter-spacing: -0.02em;
+      margin: 0 0 12px;
+    }
+    .grad {
+      background: linear-gradient(90deg, #f36, #36f);
+      -webkit-background-clip: text;
+      color: transparent;
+    }
+    .cards {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin: 16px 0;
+    }
+    .card {
+      border-radius: 16px;
+      padding: 14px;
+      background: #fff;
+      border: 1px solid #0002;
+      box-shadow: 0 6px 18px #0003;
+    }
+    .card.b {
+      background:
+        radial-gradient(circle at 30% 20%, #ffd36e, transparent 60%),
+        linear-gradient(135deg in oklab, #7b2ff7, #f107a3);
+      color: #fff;
+    }
+    .card.c {
+      background: conic-gradient(from 45deg, red, gold, lime, aqua, blue, magenta, red);
+      height: 80px;
+    }
+    .card.d {
+      background: #fff radial-gradient(#0003 1px, transparent 1.5px) 0 0/12px 12px;
+      position: relative;
+    }
+    .card.d::after {
+      content: "";
+      position: absolute;
+      right: 10px;
+      top: 10px;
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: #f33;
+    }
+    img {
+      width: 100%;
+      height: 140px;
+      object-fit: cover;
+      border-radius: 12px;
+      display: block;
+    }
+    .row {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    input,
+    button.x {
+      font: inherit;
+      padding: 8px 12px;
+      border-radius: 10px;
+      border: 1px solid #888;
+      background: #fff;
+      color: inherit;
+    }
+    .just {
+      text-align: justify;
+      hyphens: auto;
+    }
+    .el {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      width: 220px;
+      background: #0001;
+      padding: 4px 8px;
+    }
+    .rot {
+      display: inline-block;
+      transform: rotate(-8deg);
+      background: #ffd54a;
+      padding: 6px 12px;
+      border-radius: 6px;
+    }
+    .scroll {
+      height: 120px;
+      overflow: auto;
+      background: #fff;
+      border-radius: 12px;
+      padding: 10px;
+      border: 2px dashed #888;
+    }
+    .z {
+      position: relative;
+      height: 70px;
+    }
+    .z i {
+      position: absolute;
+      width: 60px;
+      height: 50px;
+      border-radius: 10px;
+    }
+    .op {
+      opacity: 0.5;
+    }
+  </style>
+  <body>
+    <main>
+      <h1>Liquid <span class="grad">Glass</span> page</h1>
+      <p>
+        Ordinary text with <b>bold</b>, <i>italic</i>, <u>underline</u>, <s>strike</s>,
+        <a href="#">a link</a> and emoji 👩🏽‍🚀🌈. מה שלומך today? 日本語のテキスト。
+      </p>
+      <p class="just">
+        Justified paragraphs stretch their spaces so that both edges line up, which has to be
+        reproduced exactly or the refracted copy will wobble when a piece of glass glides over the
+        very same words that lie beneath it.
+      </p>
+      <div class="cards">
+        <div class="card">Shadowed card<br /><small>with a border</small></div>
+        <div class="card b">Oklab gradient</div>
+        <div class="card c"></div>
+        <div class="card d">Dotted<br />pattern</div>
+      </div>
+      <img src="/day.webp" alt="" />
+      <div class="row" style="margin: 16px 0">
+        <input value="Typed value" /><input placeholder="Placeholder" /><button class="x">
+          Button
+        </button>
+        <svg
+          width="28"
+          height="28"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+        >
+          <path d="M12 21s-8-5-8-11a4.5 4.5 0 0 1 8-3 4.5 4.5 0 0 1 8 3c0 6-8 11-8 11z" /></svg
+        ><span class="rot">Rotated</span>
+      </div>
+      <div class="el">A very long line that has to be cut off with an ellipsis</div>
+      <div class="z">
+        <i style="left: 0; top: 0; background: #e33; z-index: 2"></i
+        ><i style="left: 30px; top: 12px; background: #3a3; z-index: 1"></i
+        ><i class="op" style="left: 60px; top: 4px; background: #33e; z-index: 3"></i>
+      </div>
+      <div class="scroll">
+        <p style="margin: 0 0 300px">Inside a scroller, <b>with bold</b>.</p>
+      </div>
+      <ul>
+        <li>First item</li>
+        <li>Second item</li>
+      </ul>
+      <div
+        style="
+          border-left: 4px solid #f60;
+          padding-left: 12px;
+          text-transform: uppercase;
+          letter-spacing: 0.1em;
+          text-shadow: 0 2px 4px #f608;
+        "
+      >
+        Quote in caps
+      </div>
+    </main>
+    <script type="module" src="./src/page.ts"></script>
+  </body>
+</html>

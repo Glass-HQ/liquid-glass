@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>dev.liquid-glass.reference</string>
+  <key>CFBundleExecutable</key><string>Reference</string>
+  <key>CFBundleName</key><string>Reference</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleShortVersionString</key><string>1</string>
+  <key>MinimumOSVersion</key><string>26.0</string>
+  <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+  <key>UILaunchScreen</key><dict/>
+  <key>CADisableMinimumFrameDurationOnPhone</key><true/>
+  <key>UIDeviceFamily</key><array><integer>1</integer></array>
+</dict>
+</plist>

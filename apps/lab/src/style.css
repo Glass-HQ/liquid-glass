@@ -1,0 +1,317 @@
+/* The panel is plain on purpose: the only glass on the page is what is being looked at. */
+:root {
+  --panel: 256px;
+  --ink: light-dark(#000, #fff);
+  --quiet: light-dark(#6b6b70, #98989f);
+  --line: light-dark(rgb(0 0 0 / 0.1), rgb(255 255 255 / 0.14));
+}
+body {
+  margin: 0;
+  font:
+    17px/1.3 -apple-system,
+    system-ui,
+    sans-serif;
+  background: light-dark(#fff, #000);
+  color: var(--ink);
+}
+
+/* ---- Panel ---- */
+
+.panel {
+  position: fixed;
+  z-index: 1;
+  inset: 0 auto 0 0;
+  box-sizing: border-box;
+  width: var(--panel);
+  padding: 16px 8px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-content: start;
+  gap: 20px 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-inline-end: 1px solid var(--line);
+  background: light-dark(#fafafa, #111);
+  font-size: 13px;
+}
+fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+legend {
+  padding: 0 8px 4px;
+  color: var(--quiet);
+}
+legend::first-letter {
+  text-transform: uppercase;
+}
+.panel label {
+  display: block;
+  padding: 5px 8px;
+  border-radius: 6px;
+  white-space: nowrap;
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+  &:has(:checked) {
+    background: light-dark(rgb(0 0 0 / 0.07), rgb(255 255 255 / 0.12));
+  }
+  &:has(:focus-visible) {
+    outline: 2px solid #0088ff;
+  }
+}
+.panel input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* ---- Stage ---- */
+
+main {
+  position: relative;
+  min-height: 300vh;
+  margin-inline-start: var(--panel);
+}
+.behind,
+.behind > :not(.still) {
+  position: absolute;
+  inset: 0;
+}
+.behind {
+  overflow: clip;
+}
+/* Glass stays while the page scrolls under it, unless there is more of it than fits. */
+.stage {
+  position: sticky;
+  top: 0;
+  min-height: 100svh;
+  box-sizing: border-box;
+  padding: 48px 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 48px;
+  &:has(> :nth-child(2)) {
+    position: relative;
+  }
+}
+
+/* ---- Backdrops ---- */
+
+.still {
+  position: fixed;
+  inset: 0 0 0 var(--panel);
+  width: calc(100% - var(--panel));
+  height: 100%;
+  border: 0;
+  object-fit: cover;
+}
+.day {
+  background-image: url(/day.webp);
+}
+.night {
+  background-image: url(/night.webp);
+}
+:is(.day, .night) {
+  /* One a screen. */
+  background-position: top;
+  background-size: max(100%, 150vh) 100vh;
+}
+.white {
+  background: #fff;
+}
+.black {
+  background: #000;
+}
+.stripes {
+  background: repeating-linear-gradient(
+    #ff3b30 0 80px,
+    #ffcc00 0 160px,
+    #34c759 0 240px,
+    #0088ff 0 320px
+  );
+}
+.grid {
+  background:
+    repeating-linear-gradient(light-dark(#0003, #fff4) 0 1px, transparent 1px 24px),
+    repeating-linear-gradient(90deg, light-dark(#0003, #fff4) 0 1px, transparent 1px 24px),
+    light-dark(#fff, #000);
+}
+article {
+  columns: 320px;
+  gap: 40px;
+  padding: 40px;
+  h2 {
+    margin: 0;
+    font-size: 22px;
+  }
+  p {
+    margin: 4px 0 28px;
+  }
+  a {
+    color: light-dark(#0066cc, #2997ff);
+  }
+}
+.still > .day {
+  position: absolute;
+  inset: 0;
+}
+.still > .fading {
+  animation: fade 2s infinite alternate;
+}
+.still > .turned {
+  rotate: 20deg;
+  scale: 0.8;
+}
+.moving {
+  width: 160px;
+  height: 100%;
+  background: linear-gradient(#ff2d55, #5856d6);
+  animation: slide 2.5s ease-in-out infinite alternate;
+}
+.frost {
+  backdrop-filter: blur(12px);
+  background: light-dark(#fff6, #0006);
+}
+.middle {
+  display: grid;
+  place-items: center;
+}
+.under {
+  width: min(560px, 80%);
+  height: 240px;
+}
+@keyframes fade {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes slide {
+  to {
+    translate: calc(100vw - var(--panel) - 160px);
+  }
+}
+
+/* ---- Components ---- */
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+:is([data-lg-button], [data-lg-toolbar-button]) > svg {
+  width: var(--icon, 22px);
+  height: var(--icon, 22px);
+}
+.round {
+  aspect-ratio: 1;
+  padding: 0;
+}
+.tabs {
+  display: flex;
+  gap: var(--between, 8px);
+  max-width: 100%;
+}
+.search {
+  --lg-button-height: var(--lg-tab-bar-height, 62px);
+}
+.sliders {
+  width: min(320px, 100%);
+  display: grid;
+  gap: 32px;
+}
+.pad {
+  width: 240px;
+  height: 160px;
+  border-radius: 24px;
+  background: linear-gradient(transparent, #000), linear-gradient(90deg, #fff, #0088ff);
+}
+.surface {
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+}
+.sheet {
+  width: 260px;
+  height: 160px;
+}
+.area {
+  display: grid;
+  place-items: center;
+  width: 260px;
+  height: 120px;
+  border: 1px dashed;
+  border-radius: 24px;
+}
+.edges {
+  position: absolute;
+  inset: 0;
+}
+:is(dialog, [popover]) {
+  border: 0;
+  padding: 40px;
+  background: none;
+  color: inherit;
+}
+
+/* The library has its controls' sizes for a mouse; the text and icons are the page's. */
+@media (pointer: fine) {
+  :root:not([data-lg-sizes="touch"]) {
+    --icon: 18px;
+    --between: 6px;
+    & main {
+      font-size: 13px;
+    }
+  }
+}
+
+/* ---- On a phone, each setting is a line that scrolls sideways ---- */
+
+@media (max-width: 700px) {
+  :root {
+    --panel: 0px;
+    --tray: calc(172px + env(safe-area-inset-bottom));
+  }
+  .panel {
+    inset: auto 0 0;
+    width: auto;
+    height: var(--tray);
+    grid-template-rows: repeat(4, 40px);
+    gap: 0;
+    padding: 6px 0 0;
+    border: 0;
+    border-top: 1px solid var(--line);
+    font-size: 15px;
+  }
+  fieldset {
+    margin: 0;
+    padding: 0 8px;
+    display: flex;
+    align-items: center;
+    overflow: auto hidden;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+    &:nth-of-type(-n + 2) {
+      grid-column: 1 / -1;
+    }
+  }
+  legend {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+  .panel label {
+    padding: 9px 10px;
+  }
+  main {
+    padding-bottom: var(--tray);
+  }
+  .stage {
+    min-height: calc(100svh - var(--tray));
+  }
+}

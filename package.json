@@ -1,0 +1,47 @@
+{
+  "name": "liquid-glass-workspace",
+  "private": true,
+  "workspaces": {
+    "packages": [
+      "apps/*",
+      "packages/*",
+      "tools/*"
+    ],
+    "catalog": {
+      "@types/react": "^19.3.4",
+      "@types/react-dom": "^19.3.0",
+      "@vitejs/plugin-react": "^6.3.1",
+      "react": "^19.3.1",
+      "react-dom": "^19.3.1",
+      "typescript": "^7.1.2",
+      "vite": "npm:@voidzero-dev/vite-plus-core@8.4.4001",
+      "vite-plus": "1.11.1"
+    }
+  },
+  "type": "module",
+  "scripts": {
+    "prepare": "vp config --no-agent",
+    "dev": "vp run --filter @liquid-glass/lab dev",
+    "check": "vp check",
+    "fmt": "vp fmt",
+    "lint": "vp lint",
+    "build": "vp run -r build"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "vite-plus": "catalog:"
+  },
+  "overrides": {
+    "vite": "catalog:"
+  },
+  "devEngines": {
+    "packageManager": {
+      "name": "bun",
+      "version": ">=1.5.0",
+      "onFail": "warn"
+    }
+  },
+  "engines": {
+    "node": "^26.15.1"
+  }
+}

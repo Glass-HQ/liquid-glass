@@ -1,0 +1,596 @@
+/* Where the glass is drawn. Out of any layer, so a reset can't move it. */
+[data-lg-layer] {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  contain: layout;
+  pointer-events: none;
+  & > canvas {
+    position: absolute;
+    inset: 0 auto auto 0;
+    max-width: none;
+    margin: 0;
+    object-fit: none;
+    object-position: 0 0;
+    transform-origin: 0 0;
+  }
+}
+[data-lg-layer="above"] {
+  z-index: 1;
+}
+
+/* The pill shows which row has the focus. Stronger than an app's own `:focus-visible`. */
+:is([data-lg-menu-popup], [data-lg-row]):focus {
+  outline: none;
+}
+
+/* A finger is on a control: nothing around it is selected. */
+[data-lg-held],
+[data-lg-held] * {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* The looks. Any style of the app's own outside a layer wins over them. */
+@layer liquid-glass {
+  :where([data-lg-surface]) {
+    position: relative;
+    isolation: isolate;
+  }
+  /* Glass that turned dark or light over what is behind it takes its label along. */
+  [data-lg-flipped][data-lg-tone="dark"] {
+    color-scheme: dark;
+    color: #fff;
+  }
+  [data-lg-flipped][data-lg-tone="light"] {
+    color-scheme: light;
+    color: #000;
+  }
+
+  /* What controls have in common. */
+  :where([data-lg-button], [data-lg-switch], [data-lg-item], [data-lg-toolbar-button]) {
+    appearance: none;
+    border: 0;
+    margin: 0;
+    padding: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-decoration: none;
+    cursor: default;
+  }
+  /* Every size is iOS's, for a finger. These are for a mouse. */
+  @media (pointer: fine) {
+    :where(:root:not([data-lg-sizes="touch"])) {
+      --lg-button-height: 32px;
+      --lg-button-padding: 12px;
+      --lg-toolbar-item-size: 28px;
+      --lg-toolbar-padding: 2px;
+      --lg-tab-bar-height: 48px;
+      --lg-segmented-height: 28px;
+      --lg-switch-height: 20px;
+      --lg-slider-height: 24px;
+      --lg-menu-font: 13px;
+      --lg-menu-row: 28px;
+      --lg-menu-padding: 6px;
+      --lg-menu-width: 176px;
+    }
+  }
+  :where(
+    [data-lg-button],
+    [data-lg-switch],
+    [data-lg-slider],
+    [data-lg-pad],
+    [data-lg-segmented],
+    [data-lg-tabbar],
+    [data-lg-toolbar],
+    [data-lg-menu-trigger],
+    [data-lg-menu-layer]
+  ) {
+    -webkit-tap-highlight-color: transparent;
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+    touch-action: manipulation;
+  }
+  :where(
+    [data-lg-button],
+    [data-lg-switch],
+    [data-lg-slider],
+    [data-lg-pad],
+    [data-lg-item],
+    [data-lg-toolbar-button]
+  ) {
+    &:disabled,
+    &[data-disabled] {
+      opacity: 0.5;
+    }
+    &:focus-visible {
+      outline: var(--lg-focus-ring, 2px solid light-dark(#0088ff, #0091ff));
+      outline-offset: 2px;
+    }
+  }
+  /* The part that turns into a lens is placed by its motion. */
+  :where([data-lg-thumb], [data-lg-pill]) {
+    position: absolute;
+    left: 0;
+    top: 0;
+    border-radius: 999px;
+    transform-origin: 0 0;
+    pointer-events: none;
+  }
+  :where([data-lg-lens]) {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+  }
+
+  /* The label fades while pressed; the glass it is on doesn't. */
+  :where([data-lg-button], [data-lg-toolbar-button]) {
+    transition: -webkit-text-fill-color 0.4s;
+    & > :not([data-lg-ignore]) {
+      transition: opacity 0.4s;
+    }
+    &:is([data-lg-pressed], [data-lg-menu-trigger][data-popup-open]) {
+      -webkit-text-fill-color: color-mix(in srgb, currentcolor 60%, transparent);
+      transition-duration: 0.1s;
+      & > :not([data-lg-ignore]) {
+        -webkit-text-fill-color: currentcolor;
+        opacity: 0.6;
+        transition-duration: 0.1s;
+      }
+    }
+  }
+  :where([data-lg-button]) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: var(--lg-button-height, 44px);
+    padding: 0 var(--lg-button-padding, 16px);
+    box-sizing: border-box;
+    border-radius: 999px;
+    white-space: nowrap;
+  }
+
+  /* Switch: iOS's 63 by 28. */
+  :where([data-lg-switch]) {
+    --height: var(--lg-switch-height, 28px);
+    position: relative;
+    flex: none;
+    display: inline-block;
+    width: calc(var(--height) * 2.25);
+    height: var(--height);
+    border-radius: 999px;
+    vertical-align: middle;
+    touch-action: none;
+    & > [data-lg-track] {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      border-radius: inherit;
+      background: light-dark(rgb(60 60 67 / 0.298), rgb(235 235 245 / 0.298));
+    }
+    & [data-lg-fill] {
+      --on: var(--lg-switch-on, light-dark(#34c759, #30d158));
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: calc(var(--height) * 22.5);
+      height: 100%;
+      background: linear-gradient(to right, var(--on) 10%, rgb(from var(--on) r g b / 0) 90%);
+      &:dir(rtl) {
+        left: auto;
+        right: 0;
+        background-image: linear-gradient(
+          to left,
+          var(--on) 10%,
+          rgb(from var(--on) r g b / 0) 90%
+        );
+      }
+    }
+    & > [data-lg-thumb] {
+      background: #fff;
+    }
+  }
+
+  :where([data-lg-pad]) {
+    position: relative;
+    touch-action: none;
+    & > [data-lg-thumb] {
+      box-sizing: border-box;
+      border: 3px solid #fff;
+      background: var(--lg-pad-fill, transparent);
+      box-shadow: 0 1px 10px rgb(0 0 0 / 0.3);
+    }
+  }
+
+  :where([data-lg-slider]) {
+    position: relative;
+    --height: var(--lg-slider-height, 34px);
+    height: var(--height);
+    min-width: 80px;
+    border-radius: 999px;
+    touch-action: pan-y;
+    & > [data-lg-track] {
+      position: absolute;
+      left: 0;
+      top: 50%;
+      translate: 0 -50%;
+      width: 100%;
+      height: 6px;
+      overflow: hidden;
+      border-radius: 999px;
+      background: var(--lg-slider-track, light-dark(rgb(0 0 0 / 0.1), rgb(255 255 255 / 0.1)));
+    }
+    & [data-lg-fill] {
+      display: block;
+      height: 100%;
+      border-radius: 999px;
+      background: var(--lg-slider-fill, light-dark(#0088ff, #0091ff));
+    }
+    & > [data-lg-ticks] {
+      position: absolute;
+      inset: calc(50% + var(--height) * 0.235) calc(var(--height) / 2) auto;
+      display: flex;
+      justify-content: space-between;
+      & > span {
+        width: 3px;
+        height: 3px;
+        border-radius: 50%;
+        background: currentColor;
+        opacity: 0.3;
+      }
+    }
+    & > [data-lg-thumb] {
+      background: #fff;
+      box-shadow: 0 1px 10px rgb(0 0 0 / 0.14);
+      /* A finger near the thumb has it, whichever way it goes. */
+      &::after {
+        content: "";
+        position: absolute;
+        inset: -8px -6px;
+        pointer-events: auto;
+        touch-action: none;
+      }
+    }
+  }
+
+  :where([data-lg-segmented]) {
+    position: relative;
+    display: inline-grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+    height: var(--lg-segmented-height, 32px);
+    border-radius: 999px;
+    background: light-dark(rgb(118 118 128 / 0.12), rgb(118 118 128 / 0.24));
+    font-size: 13px;
+    touch-action: pan-y;
+    & > [data-lg-pill] {
+      background: light-dark(#fff, rgb(235 235 245 / 0.3));
+    }
+    /* Floating, it is larger and looks like a tab bar. */
+    &[data-lg-segmented="glass"] {
+      --height: var(--lg-segmented-height, 48px);
+      height: var(--height);
+      background: none;
+      font-size: clamp(13px, var(--height) * 0.3125, 15px);
+      & > [data-lg-pill] {
+        background: none;
+      }
+      & > [data-lg-segment] {
+        font-weight: 400;
+      }
+    }
+  }
+  :where([data-lg-segment]) {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-width: 32px;
+    padding: 0 9px;
+    border-radius: 999px;
+    white-space: nowrap;
+    transition: opacity 0.2s ease;
+    &[data-selected] {
+      font-weight: 500;
+    }
+    &[data-pressed] {
+      opacity: 0.3;
+    }
+  }
+
+  /* On glass, the selection. iOS's matrix: chroma by 1.2, luma by 1.13 less 0.2. */
+  :where([data-lg-segmented="glass"], [data-lg-tabbar]) > [data-lg-pill] {
+    backdrop-filter: blur(2px) saturate(1.062) brightness(0.807) contrast(1.4);
+  }
+  /* In the dark, luma by 0.87 less 0.07. In a group, it is the group that knows. */
+  :where([data-lg-segmented="glass"], [data-lg-tabbar]):is(
+      [data-lg-tone="dark"],
+      [data-lg-tone="dark"] *
+    )
+    > [data-lg-pill] {
+    backdrop-filter: blur(2px) saturate(1.379) brightness(0.763) contrast(1.14);
+  }
+
+  :where([data-lg-tabbar]) {
+    --tint: var(--lg-tab-tint, light-dark(#0088ff, #0091ff));
+    /* iOS's 62, with tabs of 94 and icons of 28. */
+    --height: var(--lg-tab-bar-height, 62px);
+    --icon: var(--lg-tab-icon-size, calc(var(--height) * 28 / 62));
+    position: relative;
+    width: max-content;
+    max-width: 100%;
+    height: var(--height);
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 12px;
+    touch-action: none;
+    & > [data-lg-tabs] {
+      position: relative;
+      display: flex;
+      height: 100%;
+      padding: 0 8px;
+      box-sizing: border-box;
+    }
+    /* What the lens shows instead: every tab in the tint. */
+    & > [data-lg-tabs="tinted"] {
+      position: absolute;
+      inset: 0;
+      color: var(--tint);
+      font-weight: 600;
+      opacity: 0;
+      pointer-events: none;
+    }
+    &:not([data-lg-lifted]) [data-lg-tab][data-selected] {
+      color: var(--tint);
+      font-weight: 600;
+    }
+  }
+  :where([data-lg-tab]) {
+    position: relative;
+    flex: 1 1 auto;
+    width: calc(var(--height) * 1.5 + 1px);
+    min-width: 0;
+    height: calc(100% - 8px);
+    box-sizing: border-box;
+    margin: 4px -4px;
+    /* The icon and the label, half a pixel above the middle. */
+    padding: calc((var(--height) - var(--icon) - 22px) / 2) 4px 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 1px;
+    border-radius: 999px;
+    font: inherit;
+    & > [data-lg-tab-icon] {
+      flex: none;
+      display: grid;
+      width: var(--icon);
+      height: var(--icon);
+      & > * {
+        width: 100%;
+        height: 100%;
+      }
+    }
+    & > [data-lg-tab-label] {
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+  }
+
+  :where([data-lg-toolbar]) {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--lg-toolbar-gap, 0px);
+    padding: var(--lg-toolbar-padding, 4px);
+    box-sizing: border-box;
+    border-radius: 999px;
+  }
+  :where([data-lg-toolbar-button]) {
+    position: relative;
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-width: var(--lg-toolbar-item-size, 36px);
+    height: var(--lg-toolbar-item-size, 36px);
+    padding: 0 var(--lg-toolbar-item-padding, 0px);
+    border-radius: 999px;
+    white-space: nowrap;
+    &[aria-pressed="true"] {
+      background: var(--lg-highlight, light-dark(rgb(0 0 0 / 0.12), rgb(255 255 255 / 0.15)));
+    }
+  }
+  :where([data-lg-toolbar-separator]) {
+    flex: none;
+    align-self: center;
+    width: 1px;
+    height: 50%;
+    margin: 0 4px;
+    background: currentColor;
+    opacity: 0.15;
+  }
+  :where([data-lg-spacer]) {
+    flex: none;
+    width: calc(var(--lg-toolbar-space, 8px) + 2 * var(--lg-toolbar-padding, 4px));
+  }
+
+  :where([data-lg-highlight]) {
+    position: absolute;
+    left: 0;
+    top: 0;
+    border-radius: var(--lg-menu-corner, var(--lg-row-radius, 22px));
+    background: var(--lg-highlight, light-dark(rgb(0 0 0 / 0.12), rgb(255 255 255 / 0.15)));
+    opacity: 0;
+    pointer-events: none;
+    transition:
+      transform 0.16s cubic-bezier(0.2, 0.8, 0.3, 1),
+      opacity 0.3s cubic-bezier(0.2, 0.8, 0.3, 1);
+  }
+
+  /* Menus. Everything follows from the size of their text, 17 by default as on iOS. Its corners go
+     around those of the first and last row: 22 and the 10 between them. */
+  :where([data-lg-menu-layer]) {
+    position: fixed;
+    inset: 0;
+    width: auto;
+    height: auto;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    overflow: visible;
+    background: none;
+    &[data-lg-closing] {
+      pointer-events: none;
+    }
+  }
+  :where([data-lg-menu-popup]) {
+    position: absolute;
+    display: flex;
+    --row: var(--lg-menu-row, 2.471em);
+    --around: var(--lg-menu-padding, 0.588em);
+    --lg-menu-corner: min(var(--lg-row-radius, 999px), var(--row) * 0.524);
+    border-radius: calc(var(--lg-menu-corner) + var(--around));
+    width: var(--lg-menu-width, 14.706em);
+    max-width: calc(100vw - 16px);
+    max-height: min(30.6em, 100dvh - 16px);
+    box-sizing: border-box;
+    outline: none;
+    color: light-dark(rgb(0 0 0 / 0.96), rgb(255 255 255 / 0.96));
+    font-size: var(--lg-menu-font, 17px);
+    line-height: 1.1765;
+    &[data-lg-closing] {
+      pointer-events: none;
+    }
+  }
+  :where([data-lg-menu-list]) {
+    --lead: 1.059em;
+    --indent: 0em;
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    padding: var(--around);
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+    touch-action: pan-y;
+  }
+  :where([data-lg-row]) {
+    position: relative;
+    display: flex;
+    align-items: center;
+    min-height: var(--row);
+    padding-block: 0.45em;
+    padding-inline: var(--lead) 1.059em;
+    box-sizing: border-box;
+    border-radius: var(--lg-menu-corner);
+    outline: none;
+    color: inherit;
+    text-decoration: none;
+    cursor: default;
+    &[data-current] {
+      background: var(--lg-highlight, light-dark(rgb(0 0 0 / 0.12), rgb(255 255 255 / 0.15)));
+    }
+    &[data-destructive] {
+      color: light-dark(#ff383c, #ff4245);
+    }
+    &[aria-disabled="true"] {
+      opacity: 0.3;
+    }
+    &[data-lg-title] {
+      font-weight: calc(400 + 200 * var(--lg-unfolded, 1));
+    }
+    /* The submenu that opened from it covers it with its title. */
+    &[data-lg-open] {
+      opacity: 0;
+    }
+  }
+  :where([data-lg-title] ~ *) {
+    opacity: var(--lg-unfolded, 1);
+  }
+  /* With a check in one row, all rows make room for it. */
+  :where([data-lg-menu-list]:has([data-lg-row]:not([data-lg-title]) > [data-lg-check])) {
+    --lead: 1.941em;
+  }
+  :where([data-lg-check]) {
+    position: absolute;
+    inset-inline-start: 0.647em;
+    width: 0.765em;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  :where([data-lg-row-icon]) {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 1.412em;
+    height: 1.412em;
+    /* It never makes a row higher than its text does. */
+    margin-block: -0.2em;
+    margin-inline-end: 0.706em;
+    & > :is(svg, img) {
+      width: 1.176em;
+      height: 1.176em;
+    }
+  }
+  /* Rows without an icon keep in line with those that have one. */
+  :where([data-lg-menu-list]:has([data-lg-row]:not([data-lg-title]) > [data-lg-row-icon])) {
+    --indent: 2.118em;
+  }
+  :where([data-lg-row]:not(:has(> [data-lg-row-icon])) > [data-lg-row-text]) {
+    padding-inline-start: var(--indent);
+  }
+  :where([data-lg-row-text]) {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: break-word;
+  }
+  :where([data-lg-row-detail]) {
+    display: block;
+    margin-top: 0.077em;
+    font-size: 0.765em;
+    line-height: 1.385;
+    opacity: 0.6;
+  }
+  :where([data-lg-chevron]) {
+    flex: none;
+    width: 0.529em;
+    margin-inline: 0.235em -0.05em;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    &:dir(rtl) {
+      --down: -90deg;
+      scale: -1 1;
+    }
+    [data-lg-title] > & {
+      rotate: calc(var(--down, 90deg) * var(--lg-unfolded, 1));
+    }
+  }
+  :where([data-lg-menu-heading]) {
+    padding-block: 0.92em 0.46em;
+    padding-inline: 1.385em 2.153em;
+    font-size: 0.765em;
+    font-weight: 500;
+    line-height: 1.385;
+    opacity: 0.6;
+  }
+  :where([data-lg-menu-separator]) {
+    height: 1px;
+    margin: var(--around) 0.824em;
+    background: light-dark(rgb(0 0 0 / 0.08), rgb(255 255 255 / 0.08));
+  }
+}
