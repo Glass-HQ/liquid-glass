@@ -1,7 +1,8 @@
 /**
  * What videos and canvases under glass show. A video tells of every picture it puts on screen, and
  * is asked for none at any other time: it may not have one, however much it says it has loaded. A
- * canvas doesn't tell, so it is looked at every frame.
+ * canvas doesn't tell, so it is looked at every frame, unless the page says with `data-lg-still`, on
+ * it or around it, that what it shows is finished, such as a page of a PDF.
  */
 
 import type { Renderer } from "../render/renderer";
@@ -22,6 +23,9 @@ export const newId = (): number => ++ids;
 
 const sourceOf = (element: LiveElement) =>
   element instanceof HTMLVideoElement ? element.currentSrc : "";
+/** Whether it may show something else without telling. */
+const isRestless = (element: LiveElement) =>
+  element instanceof HTMLCanvasElement && !element.closest("[data-lg-still]");
 /** What may not be read, because it shows something of another site. */
 const closed = new WeakMap<LiveElement, string>();
 
@@ -41,7 +45,7 @@ export class Live {
 
   /** Whether something under glass may change without telling. */
   get restless(): boolean {
-    return [...this.#watched.keys()].some((element) => element instanceof HTMLCanvasElement);
+    return [...this.#watched.keys()].some(isRestless);
   }
 
   idOf(element: LiveElement): number {
@@ -72,7 +76,7 @@ export class Live {
   send(): void {
     for (const [element, watched] of this.#watched) {
       if (!watched.fresh) continue;
-      watched.fresh = element instanceof HTMLCanvasElement;
+      watched.fresh = isRestless(element);
       // It may have been emptied since the page was looked at.
       const { width, height } = sizeOf(element);
       if (width === 0 || height === 0) continue;

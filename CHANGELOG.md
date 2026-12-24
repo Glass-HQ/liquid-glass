@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `data-lg-still` on a canvas, or around it, says that what it shows is finished, such as a page of a
+  PDF. Glass over it then draws once and rests, instead of looking at it every frame.
+
 ## 0.1.2
 
 - No more flashes on iPhone and iPad. Glass was drawn in a worker, whose pictures Safari put on screen
