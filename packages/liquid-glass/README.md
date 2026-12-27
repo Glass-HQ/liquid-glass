@@ -188,7 +188,9 @@ Sizes and colours are CSS variables, set on the control or anywhere above it. Th
 component's look is in the cascade layer `liquid-glass`, so any CSS of yours outside a layer wins.
 
 On a phone or tablet the sizes are iOS's. Where the main pointer is a mouse or trackpad, everything is
-smaller. To keep iOS's sizes there too:
+smaller. They have their value everywhere, so what stands beside a control can use it: a button is as
+tall as a tab bar with `--lg-button-height: var(--lg-tab-bar-height)`. Only a segmented control's
+depends on the control, which is taller on glass. To keep iOS's sizes with a mouse too:
 
 ```html
 <html data-lg-sizes="touch">

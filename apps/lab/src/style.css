@@ -219,7 +219,7 @@ article {
   max-width: 100%;
 }
 .search {
-  --lg-button-height: var(--lg-tab-bar-height, 62px);
+  --lg-button-height: var(--lg-tab-bar-height);
 }
 .sliders {
   width: min(320px, 100%);

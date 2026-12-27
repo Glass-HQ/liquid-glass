@@ -1,9 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.1.3
 
 - `data-lg-still` on a canvas, or around it, says that what it shows is finished, such as a page of a
   PDF. Glass over it then draws once and rests, instead of looking at it every frame.
+- The size variables have their value on touch screens too, as they did with a mouse. A button given
+  `--lg-button-height: var(--lg-tab-bar-height)` was 44px beside a bar of 62px on a phone.
 
 ## 0.1.2
 

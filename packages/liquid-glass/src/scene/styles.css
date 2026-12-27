@@ -56,7 +56,24 @@
     text-decoration: none;
     cursor: default;
   }
-  /* Every size is iOS's, for a finger. These are for a mouse. */
+  /* iOS's sizes, for a finger. They stand here, so that anything beside a control can use its size. */
+  :where(:root) {
+    --lg-button-height: 44px;
+    --lg-button-padding: 16px;
+    --lg-toolbar-item-size: 36px;
+    --lg-toolbar-item-padding: 0px;
+    --lg-toolbar-gap: 0px;
+    --lg-toolbar-padding: 4px;
+    --lg-toolbar-space: 8px;
+    --lg-tab-bar-height: 62px;
+    --lg-switch-height: 28px;
+    --lg-slider-height: 34px;
+    --lg-menu-font: 17px;
+    --lg-menu-row: 2.471em;
+    --lg-menu-padding: 0.588em;
+    --lg-menu-width: 14.706em;
+  }
+  /* For a mouse. */
   @media (pointer: fine) {
     :where(:root:not([data-lg-sizes="touch"])) {
       --lg-button-height: 32px;
@@ -144,8 +161,8 @@
     align-items: center;
     justify-content: center;
     gap: 6px;
-    height: var(--lg-button-height, 44px);
-    padding: 0 var(--lg-button-padding, 16px);
+    height: var(--lg-button-height);
+    padding: 0 var(--lg-button-padding);
     box-sizing: border-box;
     border-radius: 999px;
     white-space: nowrap;
@@ -153,7 +170,7 @@
 
   /* Switch: iOS's 63 by 28. */
   :where([data-lg-switch]) {
-    --height: var(--lg-switch-height, 28px);
+    --height: var(--lg-switch-height);
     position: relative;
     flex: none;
     display: inline-block;
@@ -205,7 +222,7 @@
 
   :where([data-lg-slider]) {
     position: relative;
-    --height: var(--lg-slider-height, 34px);
+    --height: var(--lg-slider-height);
     height: var(--height);
     min-width: 80px;
     border-radius: 999px;
@@ -315,8 +332,8 @@
 
   :where([data-lg-tabbar]) {
     --tint: var(--lg-tab-tint, light-dark(#0088ff, #0091ff));
-    /* iOS's 62, with tabs of 94 and icons of 28. */
-    --height: var(--lg-tab-bar-height, 62px);
+    /* On iOS, tabs are 94 wide and icons 28 in a bar of 62. */
+    --height: var(--lg-tab-bar-height);
     --icon: var(--lg-tab-icon-size, calc(var(--height) * 28 / 62));
     position: relative;
     width: max-content;
@@ -385,8 +402,8 @@
   :where([data-lg-toolbar]) {
     display: inline-flex;
     align-items: center;
-    gap: var(--lg-toolbar-gap, 0px);
-    padding: var(--lg-toolbar-padding, 4px);
+    gap: var(--lg-toolbar-gap);
+    padding: var(--lg-toolbar-padding);
     box-sizing: border-box;
     border-radius: 999px;
   }
@@ -397,9 +414,9 @@
     align-items: center;
     justify-content: center;
     gap: 6px;
-    min-width: var(--lg-toolbar-item-size, 36px);
-    height: var(--lg-toolbar-item-size, 36px);
-    padding: 0 var(--lg-toolbar-item-padding, 0px);
+    min-width: var(--lg-toolbar-item-size);
+    height: var(--lg-toolbar-item-size);
+    padding: 0 var(--lg-toolbar-item-padding);
     border-radius: 999px;
     white-space: nowrap;
     &[aria-pressed="true"] {
@@ -417,7 +434,7 @@
   }
   :where([data-lg-spacer]) {
     flex: none;
-    width: calc(var(--lg-toolbar-space, 8px) + 2 * var(--lg-toolbar-padding, 4px));
+    width: calc(var(--lg-toolbar-space) + 2 * var(--lg-toolbar-padding));
   }
 
   :where([data-lg-highlight]) {
@@ -452,17 +469,17 @@
   :where([data-lg-menu-popup]) {
     position: absolute;
     display: flex;
-    --row: var(--lg-menu-row, 2.471em);
-    --around: var(--lg-menu-padding, 0.588em);
+    --row: var(--lg-menu-row);
+    --around: var(--lg-menu-padding);
     --lg-menu-corner: min(var(--lg-row-radius, 999px), var(--row) * 0.524);
     border-radius: calc(var(--lg-menu-corner) + var(--around));
-    width: var(--lg-menu-width, 14.706em);
+    width: var(--lg-menu-width);
     max-width: calc(100vw - 16px);
     max-height: min(30.6em, 100dvh - 16px);
     box-sizing: border-box;
     outline: none;
     color: light-dark(rgb(0 0 0 / 0.96), rgb(255 255 255 / 0.96));
-    font-size: var(--lg-menu-font, 17px);
+    font-size: var(--lg-menu-font);
     line-height: 1.1765;
     &[data-lg-closing] {
       pointer-events: none;
