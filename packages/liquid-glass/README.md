@@ -224,6 +224,13 @@ The library adds its CSS itself when the first glass mounts. If you render on a 
   don't have them.
 - `data-lg-ignore` on an element keeps it out of what glass shows.
 - What is inside an `iframe` can't be seen through glass. What a CSS mask hides still can.
+- An animation that never ends costs more than the glass does. On a MacBook Pro with an M4 Pro, one 20px
+  spinner turning smoothly under a sidebar took 13 W, and 2.3 W in twelve steps with
+  `animation-timing-function: steps(12)`. Glass only follows the steps.
+- A canvas under glass is looked at on every frame, because it doesn't tell when it's drawn on. Mark it with
+  `data-lg-still` and call `canvasDrawn(canvas)` after drawing, and glass only does something then.
+- `followGlass(element)` is for an element you move yourself, frame by frame. Glass over it, or in it, then
+  follows without drawing the page again. Call what it returns when you're done.
 - `refreshGlass()` draws the glass again after a change it can't notice. `glassDrawn()` resolves
   once all glass shows the page as it is now, for example before a window is shown.
 - `animateGlass(step)` runs `step` just before each frame of glass until it returns false, for glass
