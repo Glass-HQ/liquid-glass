@@ -304,13 +304,11 @@ export class Engine {
   #mutated(records: readonly MutationRecord[]): void {
     let changed = false;
     for (const { target, type, attributeName, oldValue, addedNodes, removedNodes } of records) {
+      const targetElement = target instanceof Element ? target : target.parentElement;
+      if (targetElement?.closest("[data-lg-ignore]") !== null) continue;
       if (type === "attributes") {
         const element = target as Element;
-        if (
-          element.hasAttribute("data-lg-ignore") ||
-          attributeName?.startsWith("data-lg-") ||
-          attributeName?.startsWith("data-scroll-")
-        )
+        if (attributeName?.startsWith("data-lg-") || attributeName?.startsWith("data-scroll-"))
           continue;
         if (attributeName === "style" && this.#driven.has(element)) continue;
       } else if (type === "childList") {

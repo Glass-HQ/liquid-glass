@@ -96,6 +96,7 @@ interface Reading {
 const maxShapes = 8;
 /** Draws after which a picture of glass that nothing lies over any more is let go of. */
 const keptFor = 240;
+const isAndroid = typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
 
 const defines = `${Object.entries(at)
   .map(([name, index]) => `#define ${name} ${index}`)
@@ -137,8 +138,8 @@ const boxOf = ({ x, y, width, height, scaleX, scaleY }: SurfaceFrame): Rect => (
 });
 
 export class Renderer {
-  readonly #canvas = new OffscreenCanvas(1, 1);
-  readonly #gl: WebGL2RenderingContext;
+  #canvas = new OffscreenCanvas(1, 1);
+  #gl!: WebGL2RenderingContext;
   #tile!: Program;
   #blur!: Program;
   #frost!: Program;
@@ -160,12 +161,21 @@ export class Renderer {
   /** `restored` is called when all pictures have to be set again, `changed` to be drawn again. */
   constructor(restored: () => void, changed: () => void) {
     this.#changed = changed;
+    this.#bindCanvas(restored);
+    this.#start();
+  }
+
+  #bindCanvas(restored: () => void): void {
     this.#canvas.addEventListener("webglcontextlost", (event) => {
       event.preventDefault();
       this.lost = true;
     });
     this.#canvas.addEventListener("webglcontextrestored", () => {
+      // Chrome stops drawing straight from a WebGL OffscreenCanvas after context loss; replace
+      // the OffscreenCanvas once on restore so normal frames never need transferToImageBitmap().
+      this.#canvas = new OffscreenCanvas(1, 1);
       this.lost = false;
+      this.#bindCanvas(restored);
       this.#start();
       restored();
     });
@@ -177,7 +187,6 @@ export class Renderer {
     });
     if (!gl) throw new Error("WebGL2 isn't available in this browser");
     this.#gl = gl;
-    this.#start();
   }
 
   #start(): void {
@@ -258,9 +267,13 @@ export class Renderer {
     }
     gl.bindTexture(gl.TEXTURE_2D, image.texture);
     const { RGBA, UNSIGNED_BYTE } = gl;
-    gl.texImage2D(gl.TEXTURE_2D, 0, RGBA, width, height, 0, RGBA, UNSIGNED_BYTE, source);
-    image.width = width;
-    image.height = height;
+    if (image.width === width && image.height === height) {
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, width, height, RGBA, UNSIGNED_BYTE, source);
+    } else {
+      gl.texImage2D(gl.TEXTURE_2D, 0, RGBA, width, height, 0, RGBA, UNSIGNED_BYTE, source);
+      image.width = width;
+      image.height = height;
+    }
     image.version = ++this.#version;
   }
 
@@ -286,8 +299,6 @@ export class Renderer {
     let row = 0;
     const present = () => {
       if (drawn.length === 0) return;
-      // Chrome draws nothing straight from this canvas once the GPU has been away.
-      const bitmap = this.#canvas.transferToImageBitmap();
       for (const { surface, row: from, part, whole } of drawn) {
         const { canvas, context } = surface;
         const { x, y, width, height } = part;
@@ -295,10 +306,14 @@ export class Renderer {
           canvas.width = width;
           canvas.height = height;
         }
-        context.clearRect(x, y, width, height);
-        context.drawImage(bitmap, 0, from, width, height, x, y, width, height);
+        if (whole) {
+          context.globalCompositeOperation = "copy";
+        } else {
+          context.globalCompositeOperation = "source-over";
+          context.clearRect(x, y, width, height);
+        }
+        context.drawImage(this.#canvas, 0, from, width, height, x, y, width, height);
       }
-      bitmap.close();
       drawn.length = 0;
       row = 0;
     };
@@ -669,27 +684,48 @@ export class Renderer {
   }
 
   /**
-   * Fills the levels of a backdrop, each the one above blurred. Drawn aside and copied in, because
-   * some Android drivers refuse to draw into a texture they read from, whichever the level.
+   * Fills the levels of a backdrop, each the one above blurred. On desktop/Apple GPUs we render
+   * directly into each mip level via `TEXTURE_BASE_LEVEL`/`TEXTURE_MAX_LEVEL` (avoiding 8
+   * `copyTexSubImage2D` Metal blit-encoder flushes per surface). Android keeps the aside copy
+   * because some mobile drivers reject sampling and writing different levels of the same texture.
    */
-  #soften({ texture, width: full, height: tall, levels }: Target): void {
+  #soften({ texture, width: full, height: tall, levels, framebuffers }: Target): void {
     const gl = this.#gl;
     if (levels === 1) return;
-    const aside = this.#pool.get(full >> 1 || 1, tall >> 1 || 1, 1);
     gl.bindTexture(gl.TEXTURE_2D, texture);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, aside.framebuffers[0]!);
+    if (isAndroid) {
+      const aside = this.#pool.get(full >> 1 || 1, tall >> 1 || 1, 1);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, aside.framebuffers[0]!);
+      for (let level = 1; level < levels; level++) {
+        const width = full >> level || 1;
+        const height = tall >> level || 1;
+        gl.viewport(0, 0, width, height);
+        this.#blur.draw({
+          uTarget: [width, height],
+          uRect: [0, 0, width, height],
+          uTexel: [1 / width, 1 / height],
+          uLevel: level - 1,
+        });
+        gl.copyTexSubImage2D(gl.TEXTURE_2D, level, 0, 0, 0, 0, width, height);
+      }
+      return;
+    }
     for (let level = 1; level < levels; level++) {
       const width = full >> level || 1;
       const height = tall >> level || 1;
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_BASE_LEVEL, level - 1);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, level - 1);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffers[level]!);
       gl.viewport(0, 0, width, height);
       this.#blur.draw({
         uTarget: [width, height],
         uRect: [0, 0, width, height],
         uTexel: [1 / width, 1 / height],
-        uLevel: level - 1,
+        uLevel: 0,
       });
-      gl.copyTexSubImage2D(gl.TEXTURE_2D, level, 0, 0, 0, 0, width, height);
     }
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_BASE_LEVEL, 0);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, levels - 1);
   }
 
   /** Asks for the brightness under the glass itself, from its backdrop's softest level. */

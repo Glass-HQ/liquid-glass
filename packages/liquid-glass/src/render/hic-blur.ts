@@ -3,56 +3,59 @@
  *
  * When Chromium's `CanvasDrawElement` (`gl.texElementImage2D` + `<canvas layoutsubtree>` + `onpaint`)
  * is available, a `GlassProgressiveBlur` canvas uploads its direct DOM child straight on the GPU,
- * builds the exact QuartzCore 13-tap `blur.frag` mip pyramid, and runs `frost.frag` over the
- * configured edges with zero CSS `backdrop-filter` layers and zero DOM walking.
+ * builds a half-resolution QuartzCore 13-tap `blur.frag` mip pyramid directly into mip FBOs (zero
+ * `copyTexSubImage2D` blit flushes), and composites the sharp interior + progressive blurred edge
+ * bands directly to the screen with zero intermediate full-pane FBO and zero CSS `backdrop-filter`.
  */
 
 import blurSource from "./blur.frag?raw";
-import { createTarget, deleteTarget, Program, TargetPool } from "./gl";
+import { createTarget, deleteTarget, Program } from "./gl";
 import type { Target } from "./gl";
 import vertexSource from "./glass.vert?raw";
 import tileSource from "./tile.frag?raw";
 
+const isAndroid = typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
+
 /**
- * Progressive edge blur for HTML-in-Canvas: matches CSS `GlassProgressiveBlur`'s tight falloff
- * (sharp text all the way up to the header/composer edge, ramping smoothly into the full 64px
- * QuartzCore mipmap pyramid behind the bar so early color bleed is preserved without an overly
- * tall blur zone).
+ * Direct-to-screen progressive edge blur for HTML-in-Canvas: samples sharp full-resolution pixels
+ * from `uSharp` (`texElementImage2D` texture) and blurred pixels from `uSoft` (half-resolution
+ * QuartzCore mipmap pyramid), keeping text razor-sharp up to the header/composer edge while
+ * preserving full 64px early color bleed underneath.
  */
 const hicFrostSource = `#version 300 es
 precision highp float;
-uniform sampler2D uImage;
+uniform sampler2D uSharp;
+uniform sampler2D uSoft;
+uniform vec2 uScreen;
+uniform vec2 uPyramid;
 uniform vec4 uBox;
-uniform vec4 uClip;
-uniform float uClipRadius;
-uniform float uOpacity;
 uniform float uBlur;
 uniform int uSide;
-in vec2 vUnit;
 out vec4 color;
 
 void main() {
-  vec2 q = abs(gl_FragCoord.xy - uClip.xy) - uClip.zw + uClipRadius;
-  float distance = min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - uClipRadius;
-  float inside = clamp(0.5 - distance, 0.0, 1.0) * uOpacity;
-  vec4 sharp = textureLod(uImage, vUnit, 0.0);
-  if (inside <= 0.0) {
-    color = sharp;
-    return;
-  }
-  float t = 1.0;
-  if (uSide > 0) {
-    vec2 depth = (gl_FragCoord.xy - uBox.xy) / uBox.zw;
-    float away = uSide == 1 ? depth.y : uSide == 2 ? 1.0 - depth.x : uSide == 3 ? 1.0 - depth.y : depth.x;
-    t = clamp(1.0 - away, 0.0, 1.0);
-  }
+  vec2 sharpUv = vec2(gl_FragCoord.x / uScreen.x, 1.0 - gl_FragCoord.y / uScreen.y);
+  vec4 sharp = texture(uSharp, sharpUv);
+  float away = uSide == 1
+    ? (uScreen.y - gl_FragCoord.y) / uBox.w
+    : uSide == 2
+      ? (uScreen.x - gl_FragCoord.x) / uBox.z
+      : uSide == 3
+        ? gl_FragCoord.y / uBox.w
+        : gl_FragCoord.x / uBox.z;
+  float t = clamp(1.0 - away, 0.0, 1.0);
   // Steep power curve keeps text razor-sharp in the outer half of the band while reaching full
   // 64px radius (and early color bleed) under the header/composer.
   float radius = uBlur * pow(t, 3.2);
   float texels = radius * 1.4;
-  float level = max(0.0, log2(texels < 2.0 ? texels * 0.5 + 1.0 : texels));
-  vec4 soft = textureLod(uImage, vUnit, level);
-  float blend = smoothstep(0.15, 0.55, t) * inside;
+  // uSoft level 0 is already 2x downsampled from uSharp, so subtract 1 mip level.
+  float level = max(0.0, log2(max(1.0, texels * 0.5)));
+  vec2 softUv = vec2(
+    gl_FragCoord.x / (2.0 * uPyramid.x),
+    (uScreen.y - gl_FragCoord.y) / (2.0 * uPyramid.y)
+  );
+  vec4 soft = textureLod(uSoft, softUv, level);
+  float blend = smoothstep(0.15, 0.55, t);
   color = mix(sharp, soft, blend);
 }
 `;
@@ -83,6 +86,7 @@ function isHicWebGL2(gl: WebGL2RenderingContext | null): gl is HicWebGL2 {
   return gl !== null && "texElementImage2D" in gl;
 }
 
+/** Bottom-up screen-space band rectangle for default framebuffer rendering. */
 interface Band {
   readonly side: 1 | 2 | 3 | 4;
   readonly x: number;
@@ -90,12 +94,6 @@ interface Band {
   readonly width: number;
   readonly height: number;
 }
-
-const intersects = (a: Band, b: Band): boolean =>
-  a.x - 2 < b.x + b.width &&
-  a.x + a.width + 2 > b.x &&
-  a.y - 2 < b.y + b.height &&
-  a.y + a.height + 2 > b.y;
 
 /** Whether the browser supports HTML-in-Canvas (`gl.texElementImage2D` and `canvas.onpaint`). */
 export function supportsHtmlInCanvas(): boolean {
@@ -115,10 +113,10 @@ export class HicBlur {
   #tile!: Program;
   #blur!: Program;
   #frost!: Program;
-  #pool!: TargetPool;
   #source: WebGLTexture | null = null;
   #vao: WebGLVertexArrayObject | null = null;
-  #cached: Target | null = null;
+  #pyramid: Target | null = null;
+  #aside: Target | null = null;
   #cachedWidth = 0;
   #cachedHeight = 0;
   #blurDirty = true;
@@ -138,7 +136,8 @@ export class HicBlur {
   readonly #onLost = (event: Event): void => {
     event.preventDefault();
     this.#lost = true;
-    this.#cached = null;
+    this.#pyramid = null;
+    this.#aside = null;
     this.#blurDirty = true;
   };
 
@@ -210,7 +209,6 @@ export class HicBlur {
     this.#tile = new Program(gl, vertexSource, tileSource);
     this.#blur = new Program(gl, vertexSource, blurSource);
     this.#frost = new Program(gl, vertexSource, hicFrostSource);
-    this.#pool = new TargetPool(gl);
     this.#source = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.#source);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -260,7 +258,7 @@ export class HicBlur {
    * interior (no scroll, input, DOM mutation, pointer move, media, or running animations).
    */
   #isCaretOnlyPaint(width: number, height: number): boolean {
-    if (this.#blurDirty || !this.#cached) return false;
+    if (this.#blurDirty || !this.#pyramid) return false;
     if (this.#cachedWidth !== width || this.#cachedHeight !== height) return false;
     const active = document.activeElement;
     if (!(active instanceof HTMLElement) || !this.#child.contains(active)) return false;
@@ -298,7 +296,7 @@ export class HicBlur {
     );
   }
 
-  /** Runs on `canvas.onpaint`: uploads the child on GPU and composites progressive blur. */
+  /** Runs on `canvas.onpaint`: uploads the child on GPU and composites progressive blur directly. */
   paint(): void {
     if (this.#disposed || this.#lost || this.#gl.isContextLost() || !this.#child.isConnected)
       return;
@@ -317,6 +315,7 @@ export class HicBlur {
     const gl = this.#gl;
     gl.bindVertexArray(this.#vao);
     gl.disable(gl.BLEND);
+    gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.#source);
     gl.texElementImage2D(gl.TEXTURE_2D, gl.RGBA8, this.#child);
     this.#syncGeometry();
@@ -328,15 +327,14 @@ export class HicBlur {
     const bottom = clamp(this.#edges.bottom, height);
     const left = clamp(this.#edges.left, width);
     const bands: Band[] = [];
-    if (top > 0.5) bands.push({ side: 1, x: 0, y: 0, width, height: top });
+    if (top > 0.5) bands.push({ side: 1, x: 0, y: height - top, width, height: top });
     if (right > 0.5) bands.push({ side: 2, x: width - right, y: 0, width: right, height });
-    if (bottom > 0.5) bands.push({ side: 3, x: 0, y: height - bottom, width, height: bottom });
+    if (bottom > 0.5) bands.push({ side: 3, x: 0, y: 0, width, height: bottom });
     if (left > 0.5) bands.push({ side: 4, x: 0, y: 0, width: left, height });
 
     if (bands.length === 0 || this.#max <= 0) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.viewport(0, 0, width, height);
-      gl.bindTexture(gl.TEXTURE_2D, this.#source);
       this.#tile.draw({
         uTarget: [width, height],
         uRect: [0, 0, width, height],
@@ -349,13 +347,63 @@ export class HicBlur {
       return;
     }
 
-    // Fast path for a blinking caret strictly inside the unblurred interior: update the sharp
-    // middle and stamp the cached blurred edge strips without rebuilding the 9-level mip pyramid.
-    if (this.#isCaretOnlyPaint(width, height) && this.#cached) {
-      const cached = this.#cached;
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      gl.viewport(0, 0, width, height);
+    const blurPx = this.#max * dpr;
+    const caretOnly = this.#isCaretOnlyPaint(width, height);
+    if (!caretOnly) {
+      // Half-resolution pyramid: 4x fewer pixels and VRAM than full-res, with level 0 built
+      // directly from the full-res DOM upload via hardware bilinear downsampling.
+      const levels = Math.max(2, Math.min(8, Math.ceil(Math.log2(blurPx * 0.7 * 1.6)) + 1));
+      const step = 2 ** (levels - 1);
+      const pw = Math.ceil(Math.ceil(width / 2) / step) * step;
+      const ph = Math.ceil(Math.ceil(height / 2) / step) * step;
+      if (
+        !this.#pyramid ||
+        this.#pyramid.width !== pw ||
+        this.#pyramid.height !== ph ||
+        this.#pyramid.levels !== levels
+      ) {
+        if (this.#pyramid) deleteTarget(gl, this.#pyramid);
+        this.#pyramid = createTarget(gl, pw, ph, levels);
+      }
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.#pyramid.framebuffers[0]!);
+      gl.viewport(0, 0, pw, ph);
       gl.bindTexture(gl.TEXTURE_2D, this.#source);
+      this.#tile.draw({
+        uTarget: [pw, ph],
+        uRect: [0, 0, pw, ph],
+        uSource: [0, 0, (pw * 2) / width, (ph * 2) / height],
+        uClip: [pw / 2, ph / 2, pw / 2, ph / 2],
+        uClipRadius: 0,
+        uOpacity: 1,
+      });
+      this.#soften(this.#pyramid);
+      this.#cachedWidth = width;
+      this.#cachedHeight = height;
+      this.#blurDirty = false;
+    }
+
+    const pyramid = this.#pyramid!;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, width, height);
+
+    // Draw the unblurred interior straight from `#source` with zero overdraw when only vertical
+    // bands are active (the common case for scrolling lists and panes).
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.#source);
+    if (left <= 0.5 && right <= 0.5) {
+      const midH = Math.max(0, height - top - bottom);
+      if (midH > 0) {
+        this.#tile.draw({
+          uTarget: [width, height],
+          uRect: [0, bottom, width, midH],
+          uSource: [0, 1 - bottom / height, 1, -midH / height],
+          uClip: [width / 2, height / 2, width / 2, height / 2],
+          uClipRadius: 0,
+          uOpacity: 1,
+        });
+      }
+    } else {
       this.#tile.draw({
         uTarget: [width, height],
         uRect: [0, 0, width, height],
@@ -364,158 +412,72 @@ export class HicBlur {
         uClipRadius: 0,
         uOpacity: 1,
       });
-      gl.enable(gl.SCISSOR_TEST);
-      gl.bindTexture(gl.TEXTURE_2D, cached.texture);
-      for (const band of bands) {
-        // Band coordinates are top-down; default framebuffer scissor is bottom-up.
-        const sx = Math.max(0, Math.floor(band.x));
-        const sw = Math.min(width - sx, Math.ceil(band.x + band.width) - sx);
-        const sy = Math.max(0, Math.floor(height - (band.y + band.height)));
-        const sh = Math.min(height - sy, Math.ceil(height - band.y) - sy);
-        if (sw <= 0 || sh <= 0) continue;
-        gl.scissor(sx, sy, sw, sh);
-        this.#tile.draw({
-          uTarget: [width, height],
-          uRect: [0, 0, width, height],
-          uSource: [0, height / cached.height, width / cached.width, -height / cached.height],
-          uClip: [width / 2, height / 2, width / 2, height / 2],
-          uClipRadius: 0,
-          uOpacity: 1,
-        });
-      }
-      gl.disable(gl.SCISSOR_TEST);
-      return;
     }
 
-    const blurPx = this.#max * dpr;
-    const levels = Math.max(2, Math.min(9, Math.ceil(Math.log2(blurPx * 1.2 * 1.6)) + 1));
-    // Round padded dimensions up to multiples of 2^(levels-1) so every mip aligns with zero stretch.
-    const step = 2 ** (levels - 1);
-    const pw = Math.ceil(width / step) * step;
-    const ph = Math.ceil(height / step) * step;
-    let from = this.#pool.get(pw, ph, levels);
-
-    // Copy child into level 0, extending padding via CLAMP_TO_EDGE so right/bottom edges never bleed dark.
-    gl.bindFramebuffer(gl.FRAMEBUFFER, from.framebuffers[0]!);
-    gl.viewport(0, 0, pw, ph);
-    gl.bindTexture(gl.TEXTURE_2D, this.#source);
-    this.#tile.draw({
-      uTarget: [pw, ph],
-      uRect: [0, 0, pw, ph],
-      uSource: [0, 0, pw / width, ph / height],
-      uClip: [pw / 2, ph / 2, pw / 2, ph / 2],
-      uClipRadius: 0,
-      uOpacity: 1,
-    });
-    this.#soften(from);
-
-    if (!this.#cached || this.#cached.width !== pw || this.#cached.height !== ph) {
-      if (this.#cached) deleteTarget(gl, this.#cached);
-      this.#cached = createTarget(gl, pw, ph, 1);
+    // Composite each progressive blur band directly to the default framebuffer (zero intermediate FBO).
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, pyramid.texture);
+    for (const band of bands) {
+      this.#frost.draw({
+        uTarget: [width, height],
+        uRect: [band.x, band.y, band.width, band.height],
+        uSharp: 0,
+        uSoft: 1,
+        uScreen: [width, height],
+        uPyramid: [pyramid.width, pyramid.height],
+        uBox: [band.x, band.y, band.width, band.height],
+        uBlur: blurPx,
+        uSide: band.side,
+      });
     }
+    gl.activeTexture(gl.TEXTURE0);
 
-    const separated = bands.every((a, index) =>
-      bands.slice(index + 1).every((b) => !intersects(a, b)),
-    );
-    let result: Target;
-    if (separated) {
-      const out = this.#cached;
-      gl.bindTexture(gl.TEXTURE_2D, from.texture);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, out.framebuffers[0]!);
-      gl.viewport(0, 0, pw, ph);
-      for (const [index, band] of bands.entries()) {
-        if (index > 0) {
-          gl.enable(gl.SCISSOR_TEST);
-          const sx = Math.max(0, Math.floor(band.x) - 1);
-          const sy = Math.max(0, Math.floor(band.y) - 1);
-          const sw = Math.min(pw - sx, Math.ceil(band.x + band.width) - sx + 1);
-          const sh = Math.min(ph - sy, Math.ceil(band.y + band.height) - sy + 1);
-          gl.scissor(sx, sy, sw, sh);
-        }
-        this.#frost.draw({
-          uTarget: [pw, ph],
-          uRect: [0, 0, pw, ph],
-          uBox: [band.x, band.y, band.width, band.height],
-          uClip: [
-            band.x + band.width / 2,
-            band.y + band.height / 2,
-            band.width / 2,
-            band.height / 2,
-          ],
-          uClipRadius: 0,
-          uOpacity: 1,
-          uBlur: blurPx,
-          uSide: band.side,
-        });
-      }
-      if (bands.length > 1) gl.disable(gl.SCISSOR_TEST);
-      result = out;
-    } else {
-      for (const [index, band] of bands.entries()) {
-        const last = index === bands.length - 1;
-        if (index > 0) this.#soften(from);
-        const to = last ? this.#cached : this.#pool.get(pw, ph, levels, from);
-        gl.bindTexture(gl.TEXTURE_2D, from.texture);
-        gl.bindFramebuffer(gl.FRAMEBUFFER, to.framebuffers[0]!);
-        gl.viewport(0, 0, pw, ph);
-        this.#frost.draw({
-          uTarget: [pw, ph],
-          uRect: [0, 0, pw, ph],
-          uBox: [band.x, band.y, band.width, band.height],
-          uClip: [
-            band.x + band.width / 2,
-            band.y + band.height / 2,
-            band.width / 2,
-            band.height / 2,
-          ],
-          uClipRadius: 0,
-          uOpacity: 1,
-          uBlur: blurPx,
-          uSide: band.side,
-        });
-        from = to;
-      }
-      result = from;
-    }
-
-    this.#cachedWidth = width;
-    this.#cachedHeight = height;
-    this.#blurDirty = false;
-
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.viewport(0, 0, width, height);
-    gl.bindTexture(gl.TEXTURE_2D, result.texture);
-    this.#tile.draw({
-      uTarget: [width, height],
-      uRect: [0, 0, width, height],
-      uSource: [0, height / ph, width / pw, -height / ph],
-      uClip: [width / 2, height / 2, width / 2, height / 2],
-      uClipRadius: 0,
-      uOpacity: 1,
-    });
-    this.#pool.sweep();
-    this.#onPainted(this.#canvas);
+    if (!caretOnly) this.#onPainted(this.#canvas);
   }
 
-  /** Builds the QuartzCore 13-tap blur pyramid across every level of `target`. */
-  #soften({ texture, width: full, height: tall, levels }: Target): void {
+  /** Builds the QuartzCore 13-tap blur pyramid directly into mip FBOs (no copyTexSubImage2D on desktop). */
+  #soften({ texture, width: full, height: tall, levels, framebuffers }: Target): void {
     const gl = this.#gl;
     if (levels === 1) return;
-    const aside = this.#pool.get(full >> 1 || 1, tall >> 1 || 1, 1);
     gl.bindTexture(gl.TEXTURE_2D, texture);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, aside.framebuffers[0]!);
+    if (isAndroid) {
+      const aw = full >> 1 || 1;
+      const ah = tall >> 1 || 1;
+      if (!this.#aside || this.#aside.width !== aw || this.#aside.height !== ah) {
+        if (this.#aside) deleteTarget(gl, this.#aside);
+        this.#aside = createTarget(gl, aw, ah, 1);
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.#aside.framebuffers[0]!);
+      for (let level = 1; level < levels; level++) {
+        const width = full >> level || 1;
+        const height = tall >> level || 1;
+        gl.viewport(0, 0, width, height);
+        this.#blur.draw({
+          uTarget: [width, height],
+          uRect: [0, 0, width, height],
+          uTexel: [1 / width, 1 / height],
+          uLevel: level - 1,
+        });
+        gl.copyTexSubImage2D(gl.TEXTURE_2D, level, 0, 0, 0, 0, width, height);
+      }
+      return;
+    }
     for (let level = 1; level < levels; level++) {
       const width = full >> level || 1;
       const height = tall >> level || 1;
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_BASE_LEVEL, level - 1);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, level - 1);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffers[level]!);
       gl.viewport(0, 0, width, height);
       this.#blur.draw({
         uTarget: [width, height],
         uRect: [0, 0, width, height],
         uTexel: [1 / width, 1 / height],
-        uLevel: level - 1,
+        uLevel: 0,
       });
-      gl.copyTexSubImage2D(gl.TEXTURE_2D, level, 0, 0, 0, 0, width, height);
     }
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_BASE_LEVEL, 0);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, levels - 1);
   }
 
   #syncGeometry(): void {
@@ -548,11 +510,12 @@ export class HicBlur {
       this.#tile.dispose();
       this.#blur.dispose();
       this.#frost.dispose();
-      this.#pool.dispose();
-      if (this.#cached) deleteTarget(gl, this.#cached);
+      if (this.#pyramid) deleteTarget(gl, this.#pyramid);
+      if (this.#aside) deleteTarget(gl, this.#aside);
       if (this.#source) gl.deleteTexture(this.#source);
       if (this.#vao) gl.deleteVertexArray(this.#vao);
     }
-    this.#cached = null;
+    this.#pyramid = null;
+    this.#aside = null;
   }
 }

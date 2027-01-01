@@ -71,6 +71,10 @@ export function drawPieces(surface: Surface, pieces: () => readonly Piece[], mel
 function look(surface: Surface, place: Place, pieces: readonly Piece[], melt: number): Look | null {
   const shapes: number[] = [];
   let side = Infinity;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
   for (const { elements, radius, pad = 0 } of pieces) {
     if (elements.some((element) => surface.away.has(element))) continue;
     const around = boxAround(elements);
@@ -78,29 +82,29 @@ function look(surface: Surface, place: Place, pieces: readonly Piece[], melt: nu
     const height = around.height / place.scaleY + 2 * pad;
     if (!(width > 0 && height > 0)) continue;
     side = Math.min(side, width, height);
-    const box = {
-      x: (around.x - place.x) / place.scaleX - pad,
-      y: (around.y - place.y) / place.scaleY - pad,
-      width,
-      height,
-    };
+    const x = (around.x - place.x) / place.scaleX - pad;
+    const y = (around.y - place.y) / place.scaleY - pad;
+    minX = Math.min(minX, x);
+    minY = Math.min(minY, y);
+    maxX = Math.max(maxX, x + width);
+    maxY = Math.max(maxY, y + height);
+    const box = { x, y, width, height };
     shapes.push(...shapeOf(box, radius ?? radiusOf(elements[0]!)));
   }
   if (shapes.length === 0) return null;
   const recipe = surface.recipe(side, devicePixelRatio);
-  // Room for a pressed piece to grow and lean, and the same whatever size the pieces have now, so
-  // the canvas isn't made anew with every frame.
-  const most = surface.recipe(Math.min(place.width, place.height), devicePixelRatio);
-  const margin = outset(most) + 16;
+  // Tight union box around the visible pieces plus room for shadows, rim, and press flex,
+  // avoiding full-host canvases when a group reserves tall empty space (e.g. an expandable composer).
+  const margin = outset(recipe) + 16;
   return {
     recipe,
     melt,
     shapes: Float32Array.from(shapes),
     box: {
-      x: -margin,
-      y: -margin,
-      width: place.width + 2 * margin,
-      height: place.height + 2 * margin,
+      x: minX - margin,
+      y: minY - margin,
+      width: maxX - minX + 2 * margin,
+      height: maxY - minY + 2 * margin,
     },
   };
 }

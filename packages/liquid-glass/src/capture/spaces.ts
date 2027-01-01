@@ -93,7 +93,7 @@ export class Space {
 }
 
 /** Drawn beyond what is in view, on an axis that scrolls. */
-const slack = 640;
+const slack = 384;
 /** An element's `position` when none of its descendants can be anywhere else than around it. */
 interface Overhang {
   readonly width: number;
