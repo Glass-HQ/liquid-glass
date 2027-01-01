@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0
+
+- **HTML-in-Canvas GPU progressive blur.** When Chromium's `CanvasDrawElement` (`gl.texElementImage2D` and `<canvas layoutsubtree>`) is available, `GlassProgressiveBlur` uploads its child directly on the GPU, builds a half-resolution QuartzCore blur pyramid straight into mip framebuffers, and composites sharp content and edge blur directly to screen with zero CSS `backdrop-filter` layers. Pass `gpu={false}` to opt out, and nested `GlassSurface`/`GlassGroup` descendants automatically fall back cleanly.
+- **Glass rests unless something you can see through it changes.** Animations away from glass, stepped keyframes between steps, `data-lg-ignore` subtrees, and interior blinking carets no longer wake the renderer or trigger full DOM walks.
+- **Faster rendering and lower GPU memory everywhere.** `GlassGroup` sizes its canvas to the tight union of its visible pieces, `Renderer` renders mipmaps directly on desktop/Apple GPUs (no `copyTexSubImage2D` flushes), updates canvas textures in place with `texSubImage2D`, and draws straight from its `OffscreenCanvas` instead of creating and destroying an `ImageBitmap` every frame.
+- **New helpers:** `canvasDrawn(canvas)` to notify glass when a `data-lg-still` canvas redraws, and `followGlass(element)` to move an element frame by frame without redrawing the page behind it.
+- Guarded WebGL shader readiness and disposal against lost contexts and disposed programs, and switched WebGL2 contexts to `powerPreference: "low-power"`.
+
 ## 0.1.3
 
 - `data-lg-still` on a canvas, or around it, says that what it shows is finished, such as a page of a
