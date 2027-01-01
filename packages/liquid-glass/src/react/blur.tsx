@@ -20,6 +20,12 @@ export interface GlassProgressiveBlurProps extends ComponentPropsWithRef<"div"> 
   readonly max?: number | undefined;
   /** At the window's edges, for a page that scrolls under a bar. It takes no children. */
   readonly page?: boolean | undefined;
+  /**
+   * Use HTML-in-Canvas GPU progressive blur when supported (default `true`). Pass `false` for
+   * lightweight edge fades around containers with small continuously-animating canvases (like a
+   * sidebar list of orbs) so those micro-animations don't trigger full-container GPU captures.
+   */
+  readonly gpu?: boolean | undefined;
 }
 
 /** The content is as large as the space it is given, however large what is in it. */
@@ -250,6 +256,7 @@ export function GlassProgressiveBlur({
   left,
   max = 64,
   page = false,
+  gpu = true,
   children,
   style,
   ...rest
@@ -257,7 +264,7 @@ export function GlassProgressiveBlur({
   const hicSupported = useSyncExternalStore(subscribeNever, supportsHtmlInCanvas, () => false);
   const [failed, setFailed] = useState(false);
 
-  if (hicSupported && !failed && !page && children != null) {
+  if (gpu && hicSupported && !failed && !page && children != null) {
     return (
       <HicProgressiveBlur
         top={top}
