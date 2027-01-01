@@ -1,11 +1,18 @@
 "use client";
 
-import { createElement, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  createElement,
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type { ComponentPropsWithRef, CSSProperties } from "react";
 import { HicBlur, supportsHtmlInCanvas } from "../render/hic-blur";
 import type { BlurEdges } from "../render/hic-blur";
 import { notifyCanvasDrawn, notifyHicResize } from "../scene/engine";
-import { mergeRefs, useLatest } from "./base";
+import { BlurNestContext, mergeRefs, useLatest } from "./base";
 
 /** In pixels, or any CSS length. */
 export type BlurSize = number | string;
@@ -215,6 +222,7 @@ function HicProgressiveBlur({
           ref: canvasRef,
           layoutsubtree: "",
           "data-lg-hic-canvas": "",
+          "data-lg-blur-host": "",
           "data-lg-still": "",
           style: {
             position: "absolute",
@@ -263,21 +271,30 @@ export function GlassProgressiveBlur({
 }: GlassProgressiveBlurProps) {
   const hicSupported = useSyncExternalStore(subscribeNever, supportsHtmlInCanvas, () => false);
   const [failed, setFailed] = useState(false);
+  const [nestedGlass, setNestedGlass] = useState(false);
+  const [prevGpu, setPrevGpu] = useState(gpu);
+  if (prevGpu !== gpu) {
+    setPrevGpu(gpu);
+    if (gpu && nestedGlass) setNestedGlass(false);
+  }
+  const onNestedGlass = useCallback(() => setNestedGlass(true), []);
 
-  if (gpu && hicSupported && !failed && !page && children != null) {
+  if (gpu && hicSupported && !failed && !nestedGlass && !page && children != null) {
     return (
-      <HicProgressiveBlur
-        top={top}
-        right={right}
-        bottom={bottom}
-        left={left}
-        max={max}
-        style={style}
-        onFallback={() => setFailed(true)}
-        {...rest}
-      >
-        {children}
-      </HicProgressiveBlur>
+      <BlurNestContext value={onNestedGlass}>
+        <HicProgressiveBlur
+          top={top}
+          right={right}
+          bottom={bottom}
+          left={left}
+          max={max}
+          style={style}
+          onFallback={() => setFailed(true)}
+          {...rest}
+        >
+          {children}
+        </HicProgressiveBlur>
+      </BlurNestContext>
     );
   }
 

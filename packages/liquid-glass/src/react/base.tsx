@@ -50,6 +50,13 @@ export function GlassProvider({ material, appearance, backdrop, children }: Glas
 /** The surface a component is in. */
 export const SurfaceContext = createContext<RefObject<Surface | null> | null>(null);
 
+/**
+ * Notifies an enclosing `<GlassProgressiveBlur>` that a Liquid Glass surface is rendered inside
+ * its DOM subtree (not portaled outside it), so HTML-in-Canvas falls back to CSS blur instead of
+ * trapping the nested glass inside `<canvas layoutsubtree>`.
+ */
+export const BlurNestContext = createContext<(() => void) | null>(null);
+
 /** Makes an element glass while it is mounted. */
 export function useSurface(
   host: RefObject<HTMLElement | null>,
@@ -59,6 +66,7 @@ export function useSurface(
 ): RefObject<Surface | null> {
   const surface = useRef<Surface | null>(null);
   const defaults = useContext(Defaults);
+  const notifyBlurNested = useContext(BlurNestContext);
   const { radius, tint } = options;
   const material = options.material ?? defaults.material;
   const appearance = options.appearance ?? defaults.appearance;
@@ -66,8 +74,10 @@ export function useSurface(
   latest.current = { radius, tint, material, appearance };
   useLayoutEffect(() => {
     if (!wanted()) return;
+    const element = host.current!;
+    if (notifyBlurNested && element.closest("[data-lg-blur-host]") !== null) notifyBlurNested();
     const engine = theEngine();
-    const made = engine.add(host.current!, latest.current);
+    const made = engine.add(element, latest.current);
     surface.current = made;
     const undo = setUp?.(made);
     return () => {
