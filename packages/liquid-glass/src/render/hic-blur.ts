@@ -8,11 +8,54 @@
  */
 
 import blurSource from "./blur.frag?raw";
-import frostSource from "./frost.frag?raw";
 import { Program, TargetPool } from "./gl";
 import type { Target } from "./gl";
 import vertexSource from "./glass.vert?raw";
 import tileSource from "./tile.frag?raw";
+
+/**
+ * Progressive edge blur for HTML-in-Canvas: matches CSS `GlassProgressiveBlur`'s tight falloff
+ * (sharp text all the way up to the header/composer edge, ramping smoothly into the full 64px
+ * QuartzCore mipmap pyramid behind the bar so early color bleed is preserved without an overly
+ * tall blur zone).
+ */
+const hicFrostSource = `#version 300 es
+precision highp float;
+uniform sampler2D uImage;
+uniform vec4 uBox;
+uniform vec4 uClip;
+uniform float uClipRadius;
+uniform float uOpacity;
+uniform float uBlur;
+uniform int uSide;
+in vec2 vUnit;
+out vec4 color;
+
+void main() {
+  vec2 q = abs(gl_FragCoord.xy - uClip.xy) - uClip.zw + uClipRadius;
+  float distance = min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - uClipRadius;
+  float inside = clamp(0.5 - distance, 0.0, 1.0) * uOpacity;
+  vec4 sharp = textureLod(uImage, vUnit, 0.0);
+  if (inside <= 0.0) {
+    color = sharp;
+    return;
+  }
+  float t = 1.0;
+  if (uSide > 0) {
+    vec2 depth = (gl_FragCoord.xy - uBox.xy) / uBox.zw;
+    float away = uSide == 1 ? depth.y : uSide == 2 ? 1.0 - depth.x : uSide == 3 ? 1.0 - depth.y : depth.x;
+    t = clamp(1.0 - away, 0.0, 1.0);
+  }
+  // Steep power curve keeps text razor-sharp in the outer half of the band while reaching full
+  // 64px radius (and early color bleed) under the header/composer.
+  float radius = uBlur * pow(t, 3.2);
+  float texels = radius * 1.4;
+  float level = max(0.0, log2(texels < 2.0 ? texels * 0.5 + 1.0 : texels));
+  vec4 soft = textureLod(uImage, vUnit, level);
+  float blend = smoothstep(0.15, 0.55, t) * inside;
+  color = mix(sharp, soft, blend);
+}
+`;
 
 export interface BlurEdges {
   readonly top: number;
@@ -47,8 +90,6 @@ interface Band {
   readonly width: number;
   readonly height: number;
 }
-
-const unchanged = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0] as const;
 
 const intersects = (a: Band, b: Band): boolean =>
   a.x - 2 < b.x + b.width &&
@@ -131,7 +172,7 @@ export class HicBlur {
     this.#compiled = false;
     this.#tile = new Program(gl, vertexSource, tileSource);
     this.#blur = new Program(gl, vertexSource, blurSource);
-    this.#frost = new Program(gl, vertexSource, frostSource);
+    this.#frost = new Program(gl, vertexSource, hicFrostSource);
     this.#pool = new TargetPool(gl);
     this.#source = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.#source);
@@ -279,7 +320,6 @@ export class HicBlur {
           uOpacity: 1,
           uBlur: blurPx,
           uSide: band.side,
-          uColor: unchanged,
         });
       }
       if (bands.length > 1) gl.disable(gl.SCISSOR_TEST);
@@ -306,7 +346,6 @@ export class HicBlur {
           uOpacity: 1,
           uBlur: blurPx,
           uSide: band.side,
-          uColor: unchanged,
         });
         from = to;
       }

@@ -214,8 +214,13 @@ function HicProgressiveBlur({
     blur.configure(resolveEdges(host, { top, right, bottom, left }), max);
   }, [top, right, bottom, left, max]);
 
+  const sizes = { top, right, bottom, left };
   return (
-    <div {...rest} ref={mergeRefs(hostRef, ref)} style={{ position: "relative", ...style }}>
+    <div
+      {...rest}
+      ref={mergeRefs(hostRef, ref)}
+      style={{ position: "relative", ...style, ...dissolve(sizes, 0, 0.5) }}
+    >
       {createElement(
         "canvas",
         {
@@ -240,6 +245,7 @@ function HicProgressiveBlur({
             gridTemplate: whole,
             width: "100%",
             height: "100%",
+            ...dissolve(sizes, 0.08, 0.6),
           }}
         >
           {children}
