@@ -8,7 +8,7 @@
  */
 
 import blurSource from "./blur.frag?raw";
-import { Program, TargetPool } from "./gl";
+import { createTarget, deleteTarget, Program, TargetPool } from "./gl";
 import type { Target } from "./gl";
 import vertexSource from "./glass.vert?raw";
 import tileSource from "./tile.frag?raw";
@@ -118,6 +118,10 @@ export class HicBlur {
   #pool!: TargetPool;
   #source: WebGLTexture | null = null;
   #vao: WebGLVertexArrayObject | null = null;
+  #cached: Target | null = null;
+  #cachedWidth = 0;
+  #cachedHeight = 0;
+  #blurDirty = true;
   #edges: BlurEdges = { top: 0, right: 0, bottom: 0, left: 0 };
   #max = 64;
   #dpr = 1;
@@ -125,15 +129,23 @@ export class HicBlur {
   #lost = false;
   #disposed = false;
   #retryFrame = 0;
+  readonly #mutations: MutationObserver;
+
+  readonly #markBlurDirty = (): void => {
+    this.#blurDirty = true;
+  };
 
   readonly #onLost = (event: Event): void => {
     event.preventDefault();
     this.#lost = true;
+    this.#cached = null;
+    this.#blurDirty = true;
   };
 
   readonly #onRestored = (): void => {
     if (this.#disposed) return;
     this.#lost = false;
+    this.#blurDirty = true;
     this.#start();
     this.#requestPaint();
   };
@@ -141,6 +153,20 @@ export class HicBlur {
   readonly #onPaint = (): void => {
     this.paint();
   };
+
+  static readonly #dirtyEvents = [
+    "scroll",
+    "wheel",
+    "pointermove",
+    "pointerdown",
+    "pointerup",
+    "keydown",
+    "input",
+    "focusin",
+    "focusout",
+    "transitionstart",
+    "animationstart",
+  ] as const;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -161,6 +187,17 @@ export class HicBlur {
     this.#child = child;
     this.#gl = gl;
     this.#onPainted = onPainted;
+    this.#mutations = new MutationObserver(this.#markBlurDirty);
+    this.#mutations.observe(child, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      attributes: true,
+    });
+    for (const type of HicBlur.#dirtyEvents) {
+      child.addEventListener(type, this.#markBlurDirty, { capture: true, passive: true });
+    }
+    document.addEventListener("selectionchange", this.#markBlurDirty);
     this.#canvas.addEventListener("webglcontextlost", this.#onLost);
     this.#canvas.addEventListener("webglcontextrestored", this.#onRestored);
     this.#start();
@@ -198,6 +235,7 @@ export class HicBlur {
       return;
     this.#edges = edges;
     this.#max = max;
+    this.#blurDirty = true;
     this.#requestPaint();
   }
 
@@ -210,15 +248,60 @@ export class HicBlur {
     if (changed) {
       this.#canvas.width = width;
       this.#canvas.height = height;
+      this.#blurDirty = true;
     }
     this.#syncGeometry();
     if (changed && width > 0 && height > 0) this.#requestPaint();
     return changed;
   }
 
+  /**
+   * True when `onpaint` was triggered solely by a blinking caret strictly inside the unblurred
+   * interior (no scroll, input, DOM mutation, pointer move, media, or running animations).
+   */
+  #isCaretOnlyPaint(width: number, height: number): boolean {
+    if (this.#blurDirty || !this.#cached) return false;
+    if (this.#cachedWidth !== width || this.#cachedHeight !== height) return false;
+    const active = document.activeElement;
+    if (!(active instanceof HTMLElement) || !this.#child.contains(active)) return false;
+    const editable =
+      active.isContentEditable || active.tagName === "TEXTAREA" || active.tagName === "INPUT";
+    if (!editable) return false;
+    if (this.#child.querySelector("video, canvas, iframe") !== null) return false;
+    if (
+      typeof this.#child.getAnimations === "function" &&
+      this.#child.getAnimations({ subtree: true }).some((anim) => anim.playState === "running")
+    ) {
+      return false;
+    }
+    const rect = this.#canvas.getBoundingClientRect();
+    let caret: DOMRect | null = null;
+    if (active.isContentEditable) {
+      const selection = window.getSelection();
+      if (!selection || !selection.isCollapsed || selection.rangeCount === 0) return false;
+      const range = selection.getRangeAt(0);
+      caret = range.getClientRects()[0] ?? range.getBoundingClientRect();
+    } else {
+      caret = active.getBoundingClientRect();
+    }
+    if (!caret || (caret.width === 0 && caret.height === 0)) return false;
+    const margin = this.#max;
+    const safeTop = rect.top + (this.#edges.top > 0 ? this.#edges.top + margin : 0);
+    const safeBottom = rect.bottom - (this.#edges.bottom > 0 ? this.#edges.bottom + margin : 0);
+    const safeLeft = rect.left + (this.#edges.left > 0 ? this.#edges.left + margin : 0);
+    const safeRight = rect.right - (this.#edges.right > 0 ? this.#edges.right + margin : 0);
+    return (
+      caret.top > safeTop &&
+      caret.bottom < safeBottom &&
+      caret.left > safeLeft &&
+      caret.right < safeRight
+    );
+  }
+
   /** Runs on `canvas.onpaint`: uploads the child on GPU and composites progressive blur. */
   paint(): void {
-    if (this.#disposed || this.#lost || !this.#child.isConnected) return;
+    if (this.#disposed || this.#lost || this.#gl.isContextLost() || !this.#child.isConnected)
+      return;
     const width = this.#canvas.width;
     const height = this.#canvas.height;
     if (width <= 0 || height <= 0) return;
@@ -266,6 +349,44 @@ export class HicBlur {
       return;
     }
 
+    // Fast path for a blinking caret strictly inside the unblurred interior: update the sharp
+    // middle and stamp the cached blurred edge strips without rebuilding the 9-level mip pyramid.
+    if (this.#isCaretOnlyPaint(width, height) && this.#cached) {
+      const cached = this.#cached;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, width, height);
+      gl.bindTexture(gl.TEXTURE_2D, this.#source);
+      this.#tile.draw({
+        uTarget: [width, height],
+        uRect: [0, 0, width, height],
+        uSource: [0, 1, 1, -1],
+        uClip: [width / 2, height / 2, width / 2, height / 2],
+        uClipRadius: 0,
+        uOpacity: 1,
+      });
+      gl.enable(gl.SCISSOR_TEST);
+      gl.bindTexture(gl.TEXTURE_2D, cached.texture);
+      for (const band of bands) {
+        // Band coordinates are top-down; default framebuffer scissor is bottom-up.
+        const sx = Math.max(0, Math.floor(band.x));
+        const sw = Math.min(width - sx, Math.ceil(band.x + band.width) - sx);
+        const sy = Math.max(0, Math.floor(height - (band.y + band.height)));
+        const sh = Math.min(height - sy, Math.ceil(height - band.y) - sy);
+        if (sw <= 0 || sh <= 0) continue;
+        gl.scissor(sx, sy, sw, sh);
+        this.#tile.draw({
+          uTarget: [width, height],
+          uRect: [0, 0, width, height],
+          uSource: [0, height / cached.height, width / cached.width, -height / cached.height],
+          uClip: [width / 2, height / 2, width / 2, height / 2],
+          uClipRadius: 0,
+          uOpacity: 1,
+        });
+      }
+      gl.disable(gl.SCISSOR_TEST);
+      return;
+    }
+
     const blurPx = this.#max * dpr;
     const levels = Math.max(2, Math.min(9, Math.ceil(Math.log2(blurPx * 1.2 * 1.6)) + 1));
     // Round padded dimensions up to multiples of 2^(levels-1) so every mip aligns with zero stretch.
@@ -288,12 +409,17 @@ export class HicBlur {
     });
     this.#soften(from);
 
+    if (!this.#cached || this.#cached.width !== pw || this.#cached.height !== ph) {
+      if (this.#cached) deleteTarget(gl, this.#cached);
+      this.#cached = createTarget(gl, pw, ph, 1);
+    }
+
     const separated = bands.every((a, index) =>
       bands.slice(index + 1).every((b) => !intersects(a, b)),
     );
     let result: Target;
     if (separated) {
-      const out = this.#pool.get(pw, ph, 1, from);
+      const out = this.#cached;
       gl.bindTexture(gl.TEXTURE_2D, from.texture);
       gl.bindFramebuffer(gl.FRAMEBUFFER, out.framebuffers[0]!);
       gl.viewport(0, 0, pw, ph);
@@ -328,7 +454,7 @@ export class HicBlur {
       for (const [index, band] of bands.entries()) {
         const last = index === bands.length - 1;
         if (index > 0) this.#soften(from);
-        const to = this.#pool.get(pw, ph, last ? 1 : levels, from);
+        const to = last ? this.#cached : this.#pool.get(pw, ph, levels, from);
         gl.bindTexture(gl.TEXTURE_2D, from.texture);
         gl.bindFramebuffer(gl.FRAMEBUFFER, to.framebuffers[0]!);
         gl.viewport(0, 0, pw, ph);
@@ -351,6 +477,10 @@ export class HicBlur {
       }
       result = from;
     }
+
+    this.#cachedWidth = width;
+    this.#cachedHeight = height;
+    this.#blurDirty = false;
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, width, height);
@@ -405,17 +535,24 @@ export class HicBlur {
   dispose(): void {
     this.#disposed = true;
     cancelAnimationFrame(this.#retryFrame);
+    this.#mutations.disconnect();
+    for (const type of HicBlur.#dirtyEvents) {
+      this.#child.removeEventListener(type, this.#markBlurDirty, { capture: true });
+    }
+    document.removeEventListener("selectionchange", this.#markBlurDirty);
     this.#canvas.onpaint = null;
     this.#canvas.removeEventListener("webglcontextlost", this.#onLost);
     this.#canvas.removeEventListener("webglcontextrestored", this.#onRestored);
-    if (!this.#lost) {
+    if (!this.#lost && !this.#gl.isContextLost()) {
       const gl = this.#gl;
       this.#tile.dispose();
       this.#blur.dispose();
       this.#frost.dispose();
       this.#pool.dispose();
+      if (this.#cached) deleteTarget(gl, this.#cached);
       if (this.#source) gl.deleteTexture(this.#source);
       if (this.#vao) gl.deleteVertexArray(this.#vao);
     }
+    this.#cached = null;
   }
 }

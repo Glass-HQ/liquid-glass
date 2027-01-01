@@ -205,8 +205,9 @@ export class Renderer {
 
   /** Whether the shaders are compiled. Until then the page goes on without glass. */
   get ready(): boolean {
+    if (this.lost || this.#gl.isContextLost()) return false;
     this.#compiled ||= [this.#tile, this.#blur, this.#frost, this.#glass].every((it) => it.ready);
-    return this.#compiled && !this.lost;
+    return this.#compiled;
   }
 
   addSurface(id: number, canvas: HTMLCanvasElement): void {

@@ -370,7 +370,7 @@ export function spread(
       recipe[at.outerOpacity]! > 0 ? outward * recipe[at.outerAmount]! + blur : 0,
       recipe[at.fillNormal]! > 0 ? tail(recipe[at.fillBlur]!) : 0,
       recipe[at.bleedOpacity]! > 0
-        ? outward * recipe[at.bleed]! + tail(recipe[at.bleedBlur]! / 2, recipe[at.bleedOpacity]!)
+        ? outward * recipe[at.bleed]! + tail(recipe[at.bleedBlur]! / 2, recipe[at.bleedOpacity])
         : 0,
     ) + 4
   );

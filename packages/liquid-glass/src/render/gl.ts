@@ -8,6 +8,7 @@ export class Program {
   readonly #program: WebGLProgram;
   readonly #parallel: KHR_parallel_shader_compile | null;
   #uniforms: Map<string, { location: WebGLUniformLocation; type: number }> | undefined;
+  #disposed = false;
 
   constructor(gl: WebGL2RenderingContext, vertex: string, fragment: string) {
     this.#gl = gl;
@@ -26,6 +27,7 @@ export class Program {
   }
 
   get ready(): boolean {
+    if (this.#disposed || this.#gl.isContextLost()) return false;
     const { COMPLETION_STATUS_KHR: done } = this.#parallel ?? {};
     return !done || (this.#gl.getProgramParameter(this.#program, done) as boolean);
   }
@@ -66,7 +68,10 @@ export class Program {
   }
 
   dispose(): void {
+    if (this.#disposed) return;
+    this.#disposed = true;
     const gl = this.#gl;
+    if (gl.isContextLost()) return;
     for (const shader of gl.getAttachedShaders(this.#program) ?? []) gl.deleteShader(shader);
     gl.deleteProgram(this.#program);
   }
