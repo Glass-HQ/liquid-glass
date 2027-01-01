@@ -1,6 +1,11 @@
 "use client";
 
+import { createElement, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ComponentPropsWithRef, CSSProperties } from "react";
+import { HicBlur, supportsHtmlInCanvas } from "../render/hic-blur";
+import type { BlurEdges } from "../render/hic-blur";
+import { notifyCanvasDrawn, notifyHicResize } from "../scene/engine";
+import { mergeRefs, useLatest } from "./base";
 
 /** In pixels, or any CSS length. */
 export type BlurSize = number | string;
@@ -23,13 +28,11 @@ const whole = "minmax(0, 1fr) / minmax(0, 1fr)";
 const sides = ["top", "right", "bottom", "left"] as const;
 type Side = (typeof sides)[number];
 
-/** Each step blurs twice as much as the one before and reaches less far in, so they add up smoothly. */
+/** Three tuned smooth steps reach from the edge in, with 40% fewer GPU backdrop-filter passes. */
 const steps = [
-  [1 / 16, 100],
-  [1 / 8, 82],
-  [1 / 4, 66],
-  [1 / 2, 50],
-  [1, 36],
+  [0.125, 100],
+  [0.35, 72],
+  [0.75, 42],
 ] as const;
 
 /** An S-curve from 0 to 1, because a straight fade shows where it starts and ends. */
@@ -60,7 +63,7 @@ function dissolve(sizes: Sizes, gone: number, full: number): CSSProperties {
     if (!start && !end) return [];
     const list = [
       ...(start ? stops(start, "") : []),
-      ...(end ? stops(end, "100% - ").reverse() : []),
+      ...(end ? stops(end, "100% - ").toReversed() : []),
     ];
     return [`linear-gradient(to ${towards}, ${list.join()})`];
   };
@@ -87,12 +90,158 @@ function band(side: Side, size: BlurSize, page: boolean): CSSProperties {
   };
 }
 
+const subscribeNever = () => () => {};
+
+function resolveCssPx(
+  host: HTMLElement,
+  size: BlurSize | undefined,
+  axis: "width" | "height",
+): number {
+  if (size === undefined || size === 0) return 0;
+  if (typeof size === "number") return Math.max(0, size);
+  const trimmed = size.trim();
+  if (trimmed === "" || trimmed === "0") return 0;
+  const pxMatch = /^(-?[\d.]+)px$/.exec(trimmed);
+  if (pxMatch) return Math.max(0, Number(pxMatch[1]));
+  const probe = document.createElement("div");
+  probe.setAttribute("aria-hidden", "true");
+  probe.setAttribute("data-lg-ignore", "");
+  probe.style.cssText = `position:absolute;visibility:hidden;pointer-events:none;${axis}:${trimmed}`;
+  host.append(probe);
+  const pixels = probe.getBoundingClientRect()[axis];
+  probe.remove();
+  return Math.max(0, pixels);
+}
+
+function resolveEdges(host: HTMLElement, sizes: Sizes): BlurEdges {
+  return {
+    top: resolveCssPx(host, sizes.top, "height"),
+    right: resolveCssPx(host, sizes.right, "width"),
+    bottom: resolveCssPx(host, sizes.bottom, "height"),
+    left: resolveCssPx(host, sizes.left, "width"),
+  };
+}
+
+function HicProgressiveBlur({
+  top,
+  right,
+  bottom,
+  left,
+  max,
+  children,
+  style,
+  ref,
+  onFallback,
+  ...rest
+}: Omit<GlassProgressiveBlurProps, "page" | "max"> & {
+  readonly max: number;
+  readonly onFallback: () => void;
+}) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const childRef = useRef<HTMLDivElement>(null);
+  const blurRef = useRef<HicBlur | null>(null);
+  const configRef = useLatest({ top, right, bottom, left, max });
+  const fallbackRef = useLatest(onFallback);
+
+  useLayoutEffect(() => {
+    const host = hostRef.current;
+    const canvas = canvasRef.current;
+    const child = childRef.current;
+    if (!host || !canvas || !child) return;
+    if (!canvas.hasAttribute("layoutsubtree")) canvas.setAttribute("layoutsubtree", "");
+
+    let blur: HicBlur;
+    try {
+      blur = new HicBlur(canvas, child, notifyCanvasDrawn);
+    } catch {
+      fallbackRef.current();
+      return;
+    }
+    blurRef.current = blur;
+
+    const sync = () => {
+      const { top: t, right: r, bottom: b, left: l, max: m } = configRef.current;
+      const rect = host.getBoundingClientRect();
+      const dpr = devicePixelRatio || 1;
+      blur.configure(resolveEdges(host, { top: t, right: r, bottom: b, left: l }), m);
+      if (blur.resize(rect.width, rect.height, dpr)) notifyHicResize(canvas);
+    };
+
+    sync();
+    const observer = new ResizeObserver(sync);
+    observer.observe(host);
+
+    let media: MediaQueryList | undefined;
+    let disposed = false;
+    const watchDpr = () => {
+      if (disposed) return;
+      media = matchMedia(`(resolution: ${devicePixelRatio}dppx)`);
+      media.addEventListener("change", onDprChange, { once: true });
+    };
+    const onDprChange = () => {
+      watchDpr();
+      sync();
+    };
+    watchDpr();
+
+    return () => {
+      disposed = true;
+      media?.removeEventListener("change", onDprChange);
+      observer.disconnect();
+      blur.dispose();
+      blurRef.current = null;
+    };
+  }, [configRef, fallbackRef]);
+
+  useLayoutEffect(() => {
+    const host = hostRef.current;
+    const blur = blurRef.current;
+    if (!host || !blur) return;
+    blur.configure(resolveEdges(host, { top, right, bottom, left }), max);
+  }, [top, right, bottom, left, max]);
+
+  return (
+    <div {...rest} ref={mergeRefs(hostRef, ref)} style={{ position: "relative", ...style }}>
+      {createElement(
+        "canvas",
+        {
+          ref: canvasRef,
+          layoutsubtree: "",
+          "data-lg-hic-canvas": "",
+          "data-lg-still": "",
+          style: {
+            position: "absolute",
+            inset: 0,
+            display: "block",
+            width: "100%",
+            height: "100%",
+            objectFit: "fill",
+          } satisfies CSSProperties,
+        } as Record<string, unknown>,
+        <div
+          ref={childRef}
+          style={{
+            display: "grid",
+            gridTemplate: whole,
+            width: "100%",
+            height: "100%",
+          }}
+        >
+          {children}
+        </div>,
+      )}
+    </div>
+  );
+}
+
 /**
  * Content that softens more and more towards an edge, as under iOS's bars.
  *
- * `backdrop-filter` lays a blurred copy over what it blurs. Over a see-through surface, five of
- * them would add its colour up to a solid bar. The mask around it all keeps that surface out of
- * their sight, so its background belongs outside, and the content fades out under its copies.
+ * When HTML-in-Canvas (`gl.texElementImage2D` + `canvas.onpaint`) is supported, wraps its children
+ * in a `<canvas layoutsubtree>` and runs the exact QuartzCore `blur.frag` pyramid and `frost.frag`
+ * progressive blur on the GPU with zero CSS `backdrop-filter` layers and zero DOM walking.
+ * Otherwise falls back to three smooth `backdrop-filter` bands.
  */
 export function GlassProgressiveBlur({
   top,
@@ -105,6 +254,26 @@ export function GlassProgressiveBlur({
   style,
   ...rest
 }: GlassProgressiveBlurProps) {
+  const hicSupported = useSyncExternalStore(subscribeNever, supportsHtmlInCanvas, () => false);
+  const [failed, setFailed] = useState(false);
+
+  if (hicSupported && !failed && !page && children != null) {
+    return (
+      <HicProgressiveBlur
+        top={top}
+        right={right}
+        bottom={bottom}
+        left={left}
+        max={max}
+        style={style}
+        onFallback={() => setFailed(true)}
+        {...rest}
+      >
+        {children}
+      </HicProgressiveBlur>
+    );
+  }
+
   const sizes = { top, right, bottom, left };
   const bands = sides.map((side) => {
     const size = sizes[side];

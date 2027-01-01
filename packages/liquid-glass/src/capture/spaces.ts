@@ -93,7 +93,7 @@ export class Space {
 }
 
 /** Drawn beyond what is in view, on an axis that scrolls. */
-const slack = 256;
+const slack = 640;
 /** An element's `position` when none of its descendants can be anywhere else than around it. */
 interface Overhang {
   readonly width: number;
@@ -179,13 +179,19 @@ export class SpaceMap {
   /** The box around an element and all that is in it, or null when that can't be known. */
   reachOf(element: Element, rect: Box): Box | null {
     const out = this.#overhangOf(element, rect);
-    if (!out) return null;
-    return {
-      x: rect.x - out[3],
-      y: rect.y - out[0],
-      width: rect.width + out[1] + out[3],
-      height: rect.height + out[0] + out[2],
-    };
+    return out && around(rect, out);
+  }
+
+  /** The same for an element that moves by itself, where it is now. */
+  spanOf(element: Element, rect: Box): Box | null {
+    if (element.childElementCount === 0) return rect;
+    const out = this.#sum(element, rect, true);
+    return out && around(rect, out);
+  }
+
+  /** The space of an element that moves by itself, once the page was drawn with it. */
+  spaceOf(element: Element): Space | undefined {
+    return this.#own.get(element);
   }
 
   /** Forgets what is known about an element that changed, and all it is in. */
@@ -206,13 +212,19 @@ export class SpaceMap {
     return out;
   }
 
-  #sum(element: Element, rect: Box): Overhang["out"] {
+  /** `itself` is for one that moves, but whose own place is known. */
+  #sum(element: Element, rect: Box, itself = false): Overhang["out"] {
     const nothing = [0, 0, 0, 0] as const;
     const style = getComputedStyle(element);
-    if (style.display === "none" || element instanceof SVGElement) return nothing;
+    if (
+      style.display === "none" ||
+      element instanceof SVGElement ||
+      element instanceof HTMLCanvasElement
+    )
+      return nothing;
     // These move without the elements around them.
-    if (style.position === "fixed" || style.display === "contents" || this.moving.has(element))
-      return null;
+    if (style.display === "contents") return null;
+    if (!itself && (style.position === "fixed" || this.moving.has(element))) return null;
     if (style.overflowX !== "visible" && style.overflowY !== "visible") return nothing;
     let [top, right, bottom, left] = [0, 0, 0, 0];
     if (element instanceof HTMLElement) {
@@ -236,3 +248,10 @@ export class SpaceMap {
     return known ? [top, right, bottom, left] : null;
   }
 }
+
+const around = (rect: Box, [top, right, bottom, left]: NonNullable<Overhang["out"]>): Box => ({
+  x: rect.x - left,
+  y: rect.y - top,
+  width: rect.width + left + right,
+  height: rect.height + top + bottom,
+});

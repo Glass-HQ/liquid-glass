@@ -52,10 +52,22 @@ export const glassDrawn = (): Promise<void> => theEngine().drawn();
 export const refreshGlass = (): void => theEngine().invalidate();
 
 /**
+ * Says that you drew on a canvas marked `data-lg-still`. Glass over it shows that in the same frame, and
+ * rests again: for a canvas that changes now and then, or slower than the screen.
+ */
+export const canvasDrawn = (canvas: HTMLCanvasElement): void => theEngine().canvasDrawn(canvas);
+
+/**
  * Runs `step` just before each frame of glass until it returns false, so that glass you move
  * yourself keeps up with what is on it. `step` gets the seconds since the last frame.
  */
 export const animateGlass = (step: Ticker): void => theEngine().animate(step);
+
+/**
+ * Says that you move `element` yourself, frame by frame, until the returned function is called. Glass
+ * over or in it follows it then, and the page isn't drawn again for each step it takes.
+ */
+export const followGlass = (element: Element): (() => void) => theEngine().drive(element);
 
 /** The colour behind a page that paints none, as in an app with a see-through window. */
 export const setGlassBackdrop = (color: string): void => {

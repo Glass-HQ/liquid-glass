@@ -122,6 +122,8 @@ export class Walk {
   readonly #regions: readonly Box[];
   /** Whether something under glass moves by itself, and has to be shown every frame. */
   readonly live: LiveElement[] = [];
+  /** Elements that were within reach of some glass during this walk. */
+  readonly seen = new WeakSet<Element>();
 
   readonly #top = new Set(document.querySelectorAll(":modal, :popover-open"));
 
@@ -230,6 +232,7 @@ export class Walk {
     const rect = element.getBoundingClientRect();
     const reach = spaces.reachOf(element, rect);
     if (reach && !this.#seen(reach, outer.space)) return;
+    this.seen.add(element);
 
     const style = getComputedStyle(element);
     if (style.display === "none") return;

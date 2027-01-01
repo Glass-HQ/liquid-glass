@@ -4,8 +4,8 @@
  * It works like a browser's compositor. The page arrives as a list of layers in paint order:
  * tiles of drawn content, live images, and other glass. For each surface the renderer puts
  * together the part of the page behind it, blurs that into a chain of ever softer levels, and
- * runs the glass shader over it. A surface is drawn again only if something in that part, or the
- * surface itself, is different from last time.
+ * runs the glass shader over it. What changed behind a surface since last time is a rectangle, and
+ * only as much of the glass is drawn again as can show it. That is what changed for the glass above.
  *
  * It draws in the same task as the page's own changes, never in a worker: a picture from a worker
  * gets on screen when it likes, a frame before or after the elements it belongs to.
@@ -13,7 +13,7 @@
 
 import { backdropArea, backdropDensity, shapeSize } from "../optics/area";
 import { tintMatrix, toneMatrix } from "../optics/color";
-import { at, recipeLength } from "../optics/recipe";
+import { at, recipeLength, spread } from "../optics/recipe";
 import { spaceSize } from "./page";
 import type { Frost, Layer, Spaces, SurfaceFrame } from "./page";
 import blurSource from "./blur.frag?raw";
@@ -44,19 +44,27 @@ interface Surface {
   readonly id: number;
   readonly canvas: HTMLCanvasElement;
   readonly context: CanvasRenderingContext2D;
-  /** What it was last drawn from. */
+  /** How it looked by itself, and what was behind it from the corner of its area on. */
   signature: number[];
+  pieces: readonly Piece[];
+  area: Rect;
+  /** The frame it was last looked at, and the part of it that was drawn again then, if any. */
+  seen: number;
+  damage: Rect | undefined;
+  /** All that changed behind it since it was last drawn whole, from the corner of its area on. */
+  changed: Rect | undefined;
   /** Whether the brightness behind it has been read since it changed. */
   measured: boolean;
   frame: SurfaceFrame | null;
   /** Kept while other glass lies over this one, and when it last did. */
   output: Target | null;
   outputUsed: number;
-  version: number;
 }
 
 /** One image to draw into a backdrop, in viewport pixels. */
 interface Piece {
+  /** What it is a picture of: glass, or a version of an image. */
+  readonly of: number;
   readonly texture: WebGLTexture | null;
   /** The part of the texture to draw. */
   readonly source: readonly number[];
@@ -70,7 +78,12 @@ interface Piece {
   readonly content: boolean;
   /** It blurs what is drawn so far, in place of drawing something. */
   readonly frost?: Frost | undefined;
+  /** Glass of which a part looks different than a frame ago. */
+  readonly damage?: Rect | undefined;
 }
+
+/** What of a surface to draw: all of it, a part, or only the brightness behind it. */
+type Part = Rect | "all" | "meter";
 
 /** Brightness on its way back from the GPU. */
 interface Reading {
@@ -99,6 +112,29 @@ const intersect = (a: Rect, b: Rect): Rect => {
   };
 };
 const isEmpty = (rect: Rect) => rect.width <= 0 || rect.height <= 0;
+const unite = (a: Rect | undefined, b: Rect): Rect => {
+  if (!a) return b;
+  const x = Math.min(a.x, b.x);
+  const y = Math.min(a.y, b.y);
+  return {
+    x,
+    y,
+    width: Math.max(a.x + a.width, b.x + b.width) - x,
+    height: Math.max(a.y + a.height, b.y + b.height) - y,
+  };
+};
+const grow = ({ x, y, width, height }: Rect, by: number): Rect => ({
+  x: x - by,
+  y: y - by,
+  width: width + 2 * by,
+  height: height + 2 * by,
+});
+const boxOf = ({ x, y, width, height, scaleX, scaleY }: SurfaceFrame): Rect => ({
+  x,
+  y,
+  width: width * scaleX,
+  height: height * scaleY,
+});
 
 export class Renderer {
   readonly #canvas = new OffscreenCanvas(1, 1);
@@ -118,6 +154,8 @@ export class Renderer {
   #compiled = false;
   /** The GPU went away, and may come back. */
   lost = false;
+  /** Whether something changed behind glass that adapts, and its brightness wasn't read yet. */
+  unmeasured = false;
 
   /** `restored` is called when all pictures have to be set again, `changed` to be drawn again. */
   constructor(restored: () => void, changed: () => void) {
@@ -135,7 +173,7 @@ export class Renderer {
       alpha: true,
       antialias: false,
       depth: false,
-      powerPreference: "high-performance",
+      powerPreference: "low-power",
     });
     if (!gl) throw new Error("WebGL2 isn't available in this browser");
     this.#gl = gl;
@@ -177,11 +215,15 @@ export class Renderer {
       canvas,
       context: canvas.getContext("2d")!,
       signature: [],
+      pieces: [],
+      area: { x: 0, y: 0, width: 0, height: 0 },
+      seen: 0,
+      damage: undefined,
+      changed: undefined,
       measured: false,
       frame: null,
       output: null,
       outputUsed: 0,
-      version: 0,
     };
     canvas.addEventListener("contextrestored", () => {
       surface.signature = [];
@@ -227,30 +269,33 @@ export class Renderer {
     this.#images.delete(id);
   }
 
-  /** Draws every surface that changed. */
+  /** Draws of every surface what changed. `meter` is whether it's time to read brightness. */
   draw(
     pixelRatio: number,
     spaces: Spaces,
     layers: readonly Layer[],
     frames: readonly SurfaceFrame[],
+    meter: boolean,
   ): void {
     this.#clock++;
     this.#layers = layers;
+    this.unmeasured = false;
     for (const frame of frames) this.#surfaces.get(frame.id)!.frame = frame;
-    const drawn: { surface: Surface; row: number; width: number; height: number }[] = [];
+    const drawn: { surface: Surface; row: number; part: Rect; whole: boolean }[] = [];
     let row = 0;
     const present = () => {
       if (drawn.length === 0) return;
       // Chrome draws nothing straight from this canvas once the GPU has been away.
       const bitmap = this.#canvas.transferToImageBitmap();
-      for (const { surface, row: from, width, height } of drawn) {
+      for (const { surface, row: from, part, whole } of drawn) {
         const { canvas, context } = surface;
-        if (canvas.width !== width || canvas.height !== height) {
+        const { x, y, width, height } = part;
+        if (whole && (canvas.width !== width || canvas.height !== height)) {
           canvas.width = width;
           canvas.height = height;
         }
-        context.globalCompositeOperation = "copy";
-        context.drawImage(bitmap, 0, from, width, height, 0, 0, width, height);
+        context.clearRect(x, y, width, height);
+        context.drawImage(bitmap, 0, from, width, height, x, y, width, height);
       }
       bitmap.close();
       drawn.length = 0;
@@ -263,16 +308,28 @@ export class Renderer {
       const frame = surface?.frame;
       if (!surface || !frame || frame.width <= 0 || frame.height <= 0) continue;
       const area = backdropArea(frame, pixelRatio);
-      const signature: number[] = [pixelRatio];
-      const pieces = this.#pieces(index, spaces, area, signature, pixelRatio);
-      sign(frame, signature);
-      const measured = surface.measured || !frame.meter;
-      if (measured && same(signature, surface.signature)) continue;
-      surface.signature = signature;
-      surface.measured = frame.meter;
+      const pieces = this.#pieces(index, spaces, area, pixelRatio);
+      const signature = signatureOf(frame, area, pixelRatio);
+      const same = surface.seen === this.#clock - 1 && isSame(signature, surface.signature);
+      const change = same ? changeOf(surface.pieces, surface.area, pieces, area) : undefined;
+      Object.assign(surface, { signature, pieces, area, seen: this.#clock });
+      surface.damage = same ? change && damageOf(surface, frame, change) : boxOf(frame);
+      if (surface.damage) surface.measured = false;
+      const read = meter && frame.adapts && !surface.measured;
+      if (read) surface.measured = true;
+      else if (frame.adapts && !surface.measured) this.unmeasured = true;
+      if (!surface.damage) {
+        if (read) this.#surface(surface, frame, pieces, area, pixelRatio, -1, "meter");
+        continue;
+      }
 
-      const width = Math.round(frame.width * pixelRatio);
-      const height = Math.round(frame.height * pixelRatio);
+      const whole = { x: 0, y: 0, ...sizeOf(frame, pixelRatio) };
+      const part = (!read && partOf(frame, surface.damage, pieces, whole, pixelRatio)) || whole;
+      if (part === whole) {
+        surface.changed = undefined;
+        surface.damage = boxOf(frame);
+      }
+      const { width, height } = part;
       // Every surface of the frame shares one canvas, stacked, so it is handed over once.
       if (row > 0 && row + height > Math.max(this.#canvas.height, 2048)) present();
       const tall = row + height;
@@ -282,8 +339,17 @@ export class Renderer {
         // Tall enough for the next frame to be handed over at once.
         this.#canvas.height = Math.max(Math.min(2 * this.#canvas.height, 2048), tall);
       }
-      this.#surface(surface, frame, pieces, area, pixelRatio, row);
-      drawn.push({ surface, row, width, height });
+      this.#surface(
+        surface,
+        frame,
+        pieces,
+        area,
+        pixelRatio,
+        row,
+        part === whole ? "all" : part,
+        read,
+      );
+      drawn.push({ surface, row, part, whole: part === whole });
       row += height;
     }
     present();
@@ -296,13 +362,7 @@ export class Renderer {
   }
 
   /** What the page shows in `area` (viewport pixels) under a layer, back to front. */
-  #pieces(
-    index: number,
-    spaces: Spaces,
-    area: Rect,
-    signature: number[],
-    pixelRatio: number,
-  ): Piece[] {
+  #pieces(index: number, spaces: Spaces, area: Rect, pixelRatio: number): Piece[] {
     const place = (space: number, { x, y, width, height }: Rect): Rect => {
       const at = space * spaceSize;
       const scaleX = spaces[at + 2]!;
@@ -315,18 +375,8 @@ export class Renderer {
       };
     };
     const pieces: Piece[] = [];
-    // Only what can be seen from this surface counts, so glass that moves along with the page
-    // isn't drawn again.
-    const sign = (rect: Rect) => {
-      signature.push(near(rect.x - area.x), near(rect.y - area.y));
-      signature.push(near(rect.width), near(rect.height));
-    };
-    const add = (piece: Piece, version: number) => {
-      if (isEmpty(intersect(piece.rect, piece.clip))) return;
-      pieces.push(piece);
-      signature.push(version, near(piece.opacity), near(piece.clipRadius));
-      sign(piece.rect);
-      if (piece.clip !== area) sign(piece.clip);
+    const add = (piece: Piece) => {
+      if (!isEmpty(intersect(piece.rect, piece.clip))) pieces.push(piece);
     };
     const self = this.#layers[index] as Extract<Layer, { kind: "glass" }>;
     const viewer = self.surface;
@@ -334,26 +384,24 @@ export class Renderer {
       if (layer.kind === "glass") {
         const under = this.#surfaces.get(layer.surface);
         if (!under?.frame) continue;
-        const { x, y, width, height, scaleX, scaleY } = under.frame;
-        const rect = { x, y, width: width * scaleX, height: height * scaleY };
+        const rect = boxOf(under.frame);
         if (isEmpty(intersect(rect, area))) continue;
         if (!under.output) this.#keep(under, below, spaces, pixelRatio);
         under.outputUsed = this.#clock;
         const { texture } = under.output!;
         const source = [0, 0, 1, 1];
-        add(
-          {
-            texture,
-            source,
-            rect,
-            clip: area,
-            clipRadius: 0,
-            opacity: 1,
-            front: false,
-            content: false,
-          },
-          under.version,
-        );
+        add({
+          of: -layer.surface,
+          texture,
+          source,
+          rect,
+          clip: area,
+          clipRadius: 0,
+          opacity: 1,
+          front: false,
+          content: false,
+          damage: under.damage,
+        });
         continue;
       }
       if ((layer.only && layer.only !== viewer) || layer.except === viewer) continue;
@@ -375,22 +423,19 @@ export class Renderer {
         };
         const image = frost ? nothing : this.#images.get(placed.id);
         if (!image) continue;
-        if (frost) signature.push(near(frost.radius), ...frost.color);
         const [u, v] = [placed.inset / image.width, placed.inset / image.height];
-        add(
-          {
-            texture: image.texture,
-            source: [u, v, 1 - 2 * u, 1 - 2 * v],
-            rect: place(layer.space, placed),
-            clip,
-            clipRadius,
-            opacity,
-            front: layer.front,
-            content: layer.content === viewer,
-            frost,
-          },
-          image.version,
-        );
+        add({
+          of: image.version,
+          texture: image.texture,
+          source: [u, v, 1 - 2 * u, 1 - 2 * v],
+          rect: place(layer.space, placed),
+          clip,
+          clipRadius,
+          opacity,
+          front: layer.front,
+          content: layer.content === viewer,
+          frost,
+        });
       }
     }
     return pieces;
@@ -399,21 +444,22 @@ export class Renderer {
   /** Glass that other glass lies over is drawn into a texture too, from now on. */
   #keep(surface: Surface, index: number, spaces: Spaces, pixelRatio: number): void {
     const frame = surface.frame!;
-    const width = Math.max(1, Math.round(frame.width * pixelRatio));
-    const height = Math.max(1, Math.round(frame.height * pixelRatio));
+    const { width, height } = sizeOf(frame, pixelRatio);
     surface.output = createTarget(this.#gl, width, height);
     const area = backdropArea(frame, pixelRatio);
-    const pieces = this.#pieces(index, spaces, area, [], pixelRatio);
-    this.#surface(surface, frame, pieces, area, pixelRatio, -1);
+    const pieces = this.#pieces(index, spaces, area, pixelRatio);
+    this.#surface(surface, frame, pieces, area, pixelRatio, -1, "all");
   }
 
   #surface(
     surface: Surface,
     frame: SurfaceFrame,
     pieces: readonly Piece[],
-    area: Rect,
+    whole: Rect,
     pixelRatio: number,
     row: number,
+    part: Part,
+    read = part === "meter",
   ): void {
     const gl = this.#gl;
     const recipe = frame.recipe;
@@ -426,6 +472,8 @@ export class Renderer {
     const frosted = Math.max(0, ...pieces.map(({ frost }) => (frost ? 1.2 * frost.radius : 0)));
     const softest = Math.max(radius, frosted);
     const levels = softest > 0 ? Math.max(2, Math.ceil(Math.log2(softest * density * 1.6)) + 1) : 1;
+    const area =
+      typeof part === "object" ? behind(part, frame, whole, levels, density, pixelRatio) : whole;
     // Sizes come in steps, so glass that grows a little keeps its texture.
     const step = Math.max(64, 2 ** (levels - 1));
     const width = Math.ceil((area.width * density) / step) * step;
@@ -504,27 +552,32 @@ export class Renderer {
       ),
       uTintOut: frame.dark ? 0 : 1,
     };
-    if (frame.meter) this.#measure(frame.id, backdrop, boxes, shapes, uniforms.uMap);
+    if (read) this.#measure(frame.id, backdrop, boxes, shapes, uniforms.uMap);
+    if (part === "meter") return;
 
-    const outWidth = Math.round(frame.width * pixelRatio);
-    const outHeight = Math.round(frame.height * pixelRatio);
+    const { width: allWidth, height: allHeight } = sizeOf(frame, pixelRatio);
+    const {
+      x: left,
+      y: top,
+      width: outWidth,
+      height: outHeight,
+    } = part === "all" ? { x: 0, y: 0, width: allWidth, height: allHeight } : part;
     gl.bindTexture(gl.TEXTURE_2D, backdrop.texture);
 
     if (surface.output) {
-      if (surface.output.width !== outWidth || surface.output.height !== outHeight) {
+      if (surface.output.width !== allWidth || surface.output.height !== allHeight) {
         deleteTarget(gl, surface.output);
-        surface.output = createTarget(gl, outWidth, outHeight);
+        surface.output = createTarget(gl, allWidth, allHeight);
         gl.bindTexture(gl.TEXTURE_2D, backdrop.texture);
       }
       gl.bindFramebuffer(gl.FRAMEBUFFER, surface.output.framebuffers[0]!);
-      gl.viewport(0, 0, outWidth, outHeight);
+      gl.viewport(0, 0, allWidth, allHeight);
       this.#glass.draw({
         ...uniforms,
-        uTarget: [outWidth, outHeight],
-        uRect: [0, 0, outWidth, outHeight],
+        uTarget: [allWidth, allHeight],
+        uRect: [left, top, outWidth, outHeight],
         uFragment: [pixel, pixel, -frame.originX, -frame.originY],
       });
-      surface.version = ++this.#version;
     }
     if (row < 0) return;
     // The canvas counts rows from the bottom.
@@ -537,7 +590,12 @@ export class Renderer {
       this.#tile.draw({
         uTarget: canvas,
         uRect: [0, bottom, outWidth, outHeight],
-        uSource: [0, 1, 1, -1],
+        uSource: [
+          left / allWidth,
+          (top + outHeight) / allHeight,
+          outWidth / allWidth,
+          -outHeight / allHeight,
+        ],
         uClip: [outWidth / 2, bottom + outHeight / 2, outWidth, outHeight],
         uClipRadius: 0,
         uOpacity: 1,
@@ -547,7 +605,12 @@ export class Renderer {
         ...uniforms,
         uTarget: canvas,
         uRect: [0, bottom, outWidth, outHeight],
-        uFragment: [pixel, -pixel, -frame.originX, (bottom + outHeight) * pixel - frame.originY],
+        uFragment: [
+          pixel,
+          -pixel,
+          left * pixel - frame.originX,
+          (bottom + outHeight + top) * pixel - frame.originY,
+        ],
       });
     gl.enable(gl.BLEND);
     const scale = pixelRatio / frame.scaleX;
@@ -725,12 +788,170 @@ const nothing: Image = { texture: null, version: 0, width: 1, height: 1 };
 /** Differences too small to see don't count. */
 const near = (value: number): number => Math.round(value * 64);
 
-function sign(frame: SurfaceFrame, signature: number[]): void {
-  signature.push(frame.scaleX, frame.scaleY, frame.width, frame.height);
-  signature.push(frame.originX, frame.originY, frame.melt, frame.soft, frame.dark ? 1 : 0);
-  signature.push(...frame.shapes, ...frame.recipe);
+/** Its canvas, in pixels of the display. */
+const sizeOf = (frame: SurfaceFrame, pixelRatio: number) => ({
+  width: Math.max(1, Math.round(frame.width * pixelRatio)),
+  height: Math.max(1, Math.round(frame.height * pixelRatio)),
+});
+
+/** A surface as it looks by itself. */
+const signatureOf = (frame: SurfaceFrame, area: Rect, pixelRatio: number): number[] => [
+  pixelRatio,
+  area.width,
+  area.height,
+  frame.scaleX,
+  frame.scaleY,
+  frame.width,
+  frame.height,
+  frame.originX,
+  frame.originY,
+  frame.melt,
+  frame.soft,
+  frame.dark ? 1 : 0,
+  ...frame.shapes,
+  ...frame.recipe,
+];
+
+const isSame = (a: readonly number[], b: readonly number[]): boolean =>
+  a.length === b.length && a.every((value, index) => value === b[index]);
+
+/** Whether two rectangles are in the same place, each seen from the corner of an area. */
+const inPlace = (a: Rect, from: Rect, b: Rect, to: Rect): boolean =>
+  near(a.x - from.x) === near(b.x - to.x) &&
+  near(a.y - from.y) === near(b.y - to.y) &&
+  near(a.width) === near(b.width) &&
+  near(a.height) === near(b.height);
+
+/**
+ * The part of what is behind a surface that is different from last time, in the viewport. Glass that
+ * moves along with the page sees no difference.
+ */
+function changeOf(
+  before: readonly Piece[],
+  from: Rect,
+  now: readonly Piece[],
+  to: Rect,
+): Rect | undefined {
+  const kept = (a: Piece | undefined, b: Piece | undefined): boolean =>
+    a !== undefined &&
+    b !== undefined &&
+    a.of === b.of &&
+    near(a.opacity) === near(b.opacity) &&
+    near(a.clipRadius) === near(b.clipRadius) &&
+    a.front === b.front &&
+    a.content === b.content &&
+    inPlace(a.rect, from, b.rect, to) &&
+    inPlace(a.clip, from, b.clip, to) &&
+    near(a.frost?.radius ?? 0) === near(b.frost?.radius ?? 0) &&
+    isSame(a.frost?.color ?? [], b.frost?.color ?? []);
+  // What is in the page's order before and after the difference is the same.
+  let first = 0;
+  while (first < now.length && kept(before[first], now[first])) first++;
+  let last = 0;
+  while (
+    last < Math.min(now.length, before.length) - first &&
+    kept(before[before.length - 1 - last], now[now.length - 1 - last])
+  )
+    last++;
+  let change: Rect | undefined;
+  const count = ({ rect, clip }: Piece, x = 0, y = 0) => {
+    const shown = intersect(rect, clip);
+    change = unite(change, { ...shown, x: shown.x + x, y: shown.y + y });
+  };
+  for (const piece of before.slice(first, before.length - last))
+    count(piece, to.x - from.x, to.y - from.y);
+  for (const [index, piece] of now.entries()) {
+    if (index >= first && index < now.length - last) count(piece);
+    const { damage, frost, rect, clip } = piece;
+    if (damage) {
+      const shown = intersect(damage, clip);
+      if (!isEmpty(shown)) change = unite(change, shown);
+    }
+    // It blurs what changed under it.
+    if (frost && change) {
+      const shown = intersect(grow(change, 3 * frost.radius), intersect(rect, clip));
+      if (!isEmpty(shown) && !isEmpty(intersect(change, rect))) change = unite(change, shown);
+    }
+  }
+  return change;
 }
 
-function same(a: readonly number[], b: readonly number[]): boolean {
-  return a.length === b.length && a.every((value, index) => value === b[index]);
+/** The part of a surface that shows a change behind it. */
+function damageOf(surface: Surface, frame: SurfaceFrame, change: Rect): Rect | undefined {
+  const { x, y } = surface.area;
+  // What is too faint to see of one change adds up with that of others, so they count as one.
+  const all = unite(surface.changed, { ...change, x: change.x - x, y: change.y - y });
+  surface.changed = all;
+  const here = { ...all, x: all.x + x, y: all.y + y };
+  const size = { width: all.width / frame.scaleX, height: all.height / frame.scaleY };
+  const seen = grow(here, spread(frame.recipe, size, isInside(here, frame)) * frame.scaleX);
+  const damage = intersect(seen, boxOf(frame));
+  return isEmpty(damage) ? undefined : damage;
+}
+
+/** Whether a rectangle is all behind the glass, and none of it beside. */
+function isInside({ x, y, width, height }: Rect, frame: SurfaceFrame): boolean {
+  if (frame.shapes.length !== shapeSize) return false;
+  const [centreX, centreY, halfX, halfY] = frame.shapes as unknown as [
+    number,
+    number,
+    number,
+    number,
+  ];
+  const left = frame.x + (frame.originX + centreX - halfX) * frame.scaleX;
+  const top = frame.y + (frame.originY + centreY - halfY) * frame.scaleY;
+  return (
+    x >= left &&
+    y >= top &&
+    x + width <= left + 2 * halfX * frame.scaleX &&
+    y + height <= top + 2 * halfY * frame.scaleY
+  );
+}
+
+/** The pixels of a surface to draw for its damage, or nothing if it isn't worth less than all. */
+function partOf(
+  frame: SurfaceFrame,
+  damage: Rect,
+  pieces: readonly Piece[],
+  whole: Rect,
+  pixelRatio: number,
+): Rect | undefined {
+  if (frame.scaleX !== 1 || frame.scaleY !== 1) return undefined;
+  if (pieces.some((piece) => piece.front || piece.content)) return undefined;
+  const x = Math.max(0, Math.floor((damage.x - frame.x) * pixelRatio));
+  const y = Math.max(0, Math.floor((damage.y - frame.y) * pixelRatio));
+  const right = Math.min(whole.width, Math.ceil((damage.x + damage.width - frame.x) * pixelRatio));
+  const bottom = Math.min(
+    whole.height,
+    Math.ceil((damage.y + damage.height - frame.y) * pixelRatio),
+  );
+  const part = { x, y, width: right - x, height: bottom - y };
+  return part.width * part.height < 0.7 * whole.width * whole.height ? part : undefined;
+}
+
+/**
+ * What a part of a surface needs of what is behind it all. It starts where a texel of the softest level
+ * does, so that a part is blurred exactly as the whole was.
+ */
+function behind(
+  part: Rect,
+  frame: SurfaceFrame,
+  whole: Rect,
+  levels: number,
+  density: number,
+  pixelRatio: number,
+): Rect {
+  const by = spread(frame.recipe, { width: 1e6, height: 1e6 }, false);
+  const texel = 2 ** (levels - 1) / density;
+  const down = (value: number, from: number) =>
+    from + Math.max(0, Math.floor((value - from) / texel)) * texel;
+  const x = down(frame.x + part.x / pixelRatio - by, whole.x);
+  const y = down(frame.y + part.y / pixelRatio - by, whole.y);
+  return {
+    x,
+    y,
+    width: Math.min(whole.x + whole.width, frame.x + (part.x + part.width) / pixelRatio + by) - x,
+    height:
+      Math.min(whole.y + whole.height, frame.y + (part.y + part.height) / pixelRatio + by) - y,
+  };
 }

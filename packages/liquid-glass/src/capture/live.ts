@@ -2,7 +2,7 @@
  * What videos and canvases under glass show. A video tells of every picture it puts on screen, and
  * is asked for none at any other time: it may not have one, however much it says it has loaded. A
  * canvas doesn't tell, so it is looked at every frame, unless the page says with `data-lg-still`, on
- * it or around it, that what it shows is finished, such as a page of a PDF.
+ * it or around it, that it tells by itself (`canvasDrawn`) or is finished, such as a page of a PDF.
  */
 
 import type { Renderer } from "../render/renderer";
@@ -70,6 +70,13 @@ export class Live {
   /** The renderer lost its pictures: the next `watch` starts over. */
   reset(): void {
     this.watch([]);
+  }
+
+  /** A canvas was drawn on. False if no glass shows it. */
+  drawn(canvas: HTMLCanvasElement): boolean {
+    const watched = this.#watched.get(canvas);
+    if (watched) watched.fresh = true;
+    return watched !== undefined;
   }
 
   /** Hands over what changed. */

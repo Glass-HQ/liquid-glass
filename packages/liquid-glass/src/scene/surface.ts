@@ -151,6 +151,8 @@ export class Surface {
   /** The part of the page that was drawn for it last. */
   covered: Covered | undefined;
   place: Place = { x: 0, y: 0, width: 0, height: 0, scaleX: 1, scaleY: 1 };
+  /** How far it went since the last frame. */
+  pace: Point = { x: 0, y: 0 };
   #tone: "light" | "dark" | undefined;
   /** The page's own scheme, and the one asked for. */
   #page: "light" | "dark" = "light";
@@ -190,6 +192,17 @@ export class Surface {
   onTone(listener: () => void): () => void {
     this.#listeners.add(listener);
     return () => void this.#listeners.delete(listener);
+  }
+
+  /** Looks where its element is now. */
+  locate(): void {
+    const { x, y, width } = this.place;
+    this.place = placeOf(this.host);
+    const been = width > 0;
+    this.pace = {
+      x: been ? Math.abs(this.place.x - x) : 0,
+      y: been ? Math.abs(this.place.y - y) : 0,
+    };
   }
 
   /** Reads what only changes with the page's styles. */

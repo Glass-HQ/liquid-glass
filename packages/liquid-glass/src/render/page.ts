@@ -80,6 +80,6 @@ export interface SurfaceFrame {
   readonly melt: number;
   /** How far the outline is blurred: shapes flow into one, and small ones drown. */
   readonly soft: number;
-  /** Ask for the brightness behind it. */
-  readonly meter: boolean;
+  /** It turns light or dark with what is behind it, so the brightness of that is wanted. */
+  readonly adapts: boolean;
 }

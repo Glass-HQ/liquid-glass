@@ -342,3 +342,36 @@ export function reach(recipe: RecipeVector): number {
   const blurred = max(recipe[at.blur]!, recipe[at.fillBlur]!, recipe[at.bleedBlur]! / 2);
   return max(bleed, outer) + 2 * blurred + 2;
 }
+
+/**
+ * How far from a change behind the glass it can be seen in it, in points: as far as light is bent, and
+ * until its blur leaves less of it than a display can show. A small change is gone sooner than a large
+ * one. From `inside`, most light is bent away from it: glass draws in what is beyond its edge. A lens
+ * may show any part of what is behind it anywhere.
+ */
+export function spread(
+  recipe: RecipeVector,
+  { width, height }: { readonly width: number; readonly height: number },
+  inside: boolean,
+): number {
+  if (recipe[at.warpAmount]! || recipe[at.labelAmount]! || recipe[at.contentAmount]!) return 1e6;
+  const tail = (radius: number, opacity = 1): number => {
+    if (radius <= 0) return 0;
+    const share = (length: number) => min(1, length / (2.5 * radius));
+    // From black to white, with the contrast that the glass itself adds, down to half a step.
+    const steps = 700 * opacity * share(width) * share(height);
+    return steps > 1 ? 1.1 * radius * Math.sqrt(2 * Math.log(steps)) : 0;
+  };
+  const outward = inside ? 0.4 : 1;
+  const blur = tail(recipe[at.blur]!);
+  return (
+    max(
+      Math.abs(recipe[at.innerAmount]!) + blur,
+      recipe[at.outerOpacity]! > 0 ? outward * recipe[at.outerAmount]! + blur : 0,
+      recipe[at.fillNormal]! > 0 ? tail(recipe[at.fillBlur]!) : 0,
+      recipe[at.bleedOpacity]! > 0
+        ? outward * recipe[at.bleed]! + tail(recipe[at.bleedBlur]! / 2, recipe[at.bleedOpacity]!)
+        : 0,
+    ) + 4
+  );
+}

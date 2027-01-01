@@ -64,6 +64,12 @@ export class Program {
     }
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
+
+  dispose(): void {
+    const gl = this.#gl;
+    for (const shader of gl.getAttachedShaders(this.#program) ?? []) gl.deleteShader(shader);
+    gl.deleteProgram(this.#program);
+  }
 }
 
 /** A texture that can be drawn into, one framebuffer per level. */
@@ -136,5 +142,11 @@ export class TargetPool {
       deleteTarget(this.#gl, target);
       this.#targets.delete(key);
     }
+  }
+
+  /** Frees every texture and framebuffer in the pool. */
+  dispose(): void {
+    for (const { target } of this.#targets.values()) deleteTarget(this.#gl, target);
+    this.#targets.clear();
   }
 }

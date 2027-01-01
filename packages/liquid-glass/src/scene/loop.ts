@@ -34,15 +34,27 @@ export class Loop {
     this.#frame ||= requestAnimationFrame(this.#tick);
   }
 
+  /**
+   * Draws at the end of the frame the page is in, or of the next one: for what happened before the
+   * browser lays the page out, such as in an animation frame.
+   */
+  once(): void {
+    if (this.#frame === 0 && !this.#moved) this.#begin(performance.now());
+  }
+
   readonly #tick = (now: number): void => {
-    this.#dt = Math.min(longest, (now - (this.#now ?? now - 1000 / 120)) / 1000);
-    this.#now = now;
     // The page may not be laid out at all: then it goes on until it is.
     this.#frame = requestAnimationFrame(this.#tick);
-    this.#sized.style.height = this.#sized.style.height === "1px" ? "2px" : "1px";
-    this.#moved = true;
+    this.#begin(now);
     this.#move(now, this.#dt);
   };
+
+  #begin(now: number): void {
+    this.#dt = Math.min(longest, (now - (this.#now ?? now - 1000 / 120)) / 1000);
+    this.#now = now;
+    this.#sized.style.height = this.#sized.style.height === "1px" ? "2px" : "1px";
+    this.#moved = true;
+  }
 
   readonly #laidOut = (): void => {
     if (!this.#moved) return;
